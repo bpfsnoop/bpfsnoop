@@ -11,6 +11,8 @@ import (
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
 	"rsc.io/c2go/cc"
+
+	"github.com/bpfsnoop/bpfsnoop/internal/btfx"
 )
 
 const (
@@ -23,12 +25,14 @@ const (
 	bpfMapLookupElemHelper = "bpf_map_lookup_elem"
 
 	arenaFn = "arena"
+
+	strFn = "str"
 )
 
 func isBuiltinFunc(name string) bool {
 	switch name {
 	case byteOrderH2ns, byteOrderN2hs, byteOrderH2nl, byteOrderN2hl,
-		mapLookupFn, bpfMapLookupElemHelper, arenaFn:
+		mapLookupFn, bpfMapLookupElemHelper, arenaFn, strFn:
 		return true
 	default:
 		return false
@@ -69,6 +73,9 @@ func (c *compiler) evaluateCall(expr *cc.Expr) (exprValue, error) {
 
 	case arenaFn:
 		return c.evaluateArenaCall(expr)
+
+	case strFn:
+		return c.evaluateStrCall(expr)
 
 	default:
 		return exprValue{}, fmt.Errorf("unsupported function call in expression: %s", name)
@@ -123,4 +130,53 @@ func (c *compiler) evaluateByteOrderCall(expr *cc.Expr) (exprValue, error) {
 	c.emit(asm.HostTo(asm.BE, val.reg, size))
 
 	return newMaterialized(val.reg, typ), nil
+}
+
+// evaluateStrCall evaluates str(x, [size]) to the char array at x: x itself
+// if it's an array and no size is given, else size bytes at x.
+func (c *compiler) evaluateStrCall(expr *cc.Expr) (exprValue, error) {
+	var size int64
+	switch len(expr.List) {
+	case 1:
+	case 2:
+		var err error
+		size, err = parseExprNumber(expr.List[1])
+		if err != nil {
+			return exprValue{}, fmt.Errorf("%s() second argument must be a number: %w", strFn, err)
+		}
+		if size <= 0 {
+			return exprValue{}, fmt.Errorf("%s() size must be greater than 0", strFn)
+		}
+	default:
+		return exprValue{}, fmt.Errorf("%s() must have 1 or 2 arguments", strFn)
+	}
+
+	val, err := c.evaluate(expr.List[0])
+	if err != nil {
+		return exprValue{}, fmt.Errorf("failed to evaluate %s() argument: %w", strFn, err)
+	}
+
+	var typ btf.Type
+	switch t := mybtf.UnderlyingType(val.btf).(type) {
+	case *btf.Pointer:
+		if size == 0 {
+			return exprValue{}, fmt.Errorf("%s() of a pointer must have a size", strFn)
+		}
+		typ = btfx.NewCharArray(uint32(size))
+	case *btf.Array:
+		typ = val.btf
+		if size != 0 {
+			typ = btfx.NewCharArray(uint32(size))
+		}
+	default:
+		return exprValue{}, fmt.Errorf("disallow non-{pointer,array} type %v for %s()", t, strFn)
+	}
+
+	val, err = c.materialize(val)
+	if err != nil {
+		return exprValue{}, fmt.Errorf("failed to materialize %s() argument: %w", strFn, err)
+	}
+
+	val.btf = typ
+	return val, nil
 }

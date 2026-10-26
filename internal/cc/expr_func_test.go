@@ -107,44 +107,6 @@ func TestCompileFuncCall(t *testing.T) {
 		})
 	})
 
-	t.Run("str", func(t *testing.T) {
-		t.Run("str(skb->cb, a, b)", func(t *testing.T) {
-			expr, err := cc.ParseExpr("str(skb->cb, a, b)")
-			test.AssertNoErr(t, err)
-
-			_, err = compileFuncCall(expr)
-			test.AssertHaveErr(t, err)
-			test.AssertErrorPrefix(t, err, "str() must have 1 or 2 arguments")
-		})
-
-		t.Run("str(skb->cb, a)", func(t *testing.T) {
-			expr, err := cc.ParseExpr("str(skb->cb, a)")
-			test.AssertNoErr(t, err)
-
-			_, err = compileFuncCall(expr)
-			test.AssertHaveErr(t, err)
-			test.AssertErrorPrefix(t, err, "str() second argument must be a number")
-		})
-
-		t.Run("str(skb->cb, 0xFFULL)", func(t *testing.T) {
-			expr, err := cc.ParseExpr("str(skb->cb, 0xFFULL)")
-			test.AssertNoErr(t, err)
-
-			_, err = compileFuncCall(expr)
-			test.AssertHaveErr(t, err)
-			test.AssertErrorPrefix(t, err, "str() second argument must be a number")
-		})
-
-		t.Run("str(skb->cb, 0)", func(t *testing.T) {
-			expr, err := cc.ParseExpr("str(skb->cb, 0)")
-			test.AssertNoErr(t, err)
-
-			_, err = compileFuncCall(expr)
-			test.AssertHaveErr(t, err)
-			test.AssertErrorPrefix(t, err, "str() size must be greater than 0")
-		})
-	})
-
 	t.Run("pkt", func(t *testing.T) {
 		t.Run("2 args", func(t *testing.T) {
 			t.Run("pkt(skb->head, 0xFFULL)", func(t *testing.T) {
@@ -635,7 +597,7 @@ func TestPostCheckFuncCall(t *testing.T) {
 
 			err := postCheckFuncCall(res, val, 0, 0, "str")
 			test.AssertHaveErr(t, err)
-			test.AssertErrorPrefix(t, err, "disallow non-{pointer,array} type Void for str()")
+			test.AssertErrorPrefix(t, err, "disallow non-array type Void for str()")
 		})
 
 		t.Run("ptr", func(t *testing.T) {
@@ -648,10 +610,9 @@ func TestPostCheckFuncCall(t *testing.T) {
 				},
 			}
 
-			err := postCheckFuncCall(res, val, 0, -1, "str")
-			test.AssertNoErr(t, err)
-			test.AssertEqualBtf(t, res.Btf, val.btf)
-			test.AssertEqual(t, res.Size, int(64))
+			err := postCheckFuncCall(res, val, 0, 0, "str")
+			test.AssertHaveErr(t, err)
+			test.AssertErrorPrefix(t, err, "disallow non-array type Pointer")
 		})
 
 		t.Run("invalid array type", func(t *testing.T) {
@@ -665,7 +626,7 @@ func TestPostCheckFuncCall(t *testing.T) {
 				},
 			}
 
-			err := postCheckFuncCall(res, val, 0, -1, "str")
+			err := postCheckFuncCall(res, val, 0, 0, "str")
 			test.AssertHaveErr(t, err)
 			test.AssertErrorPrefix(t, err, "disallow non-1-byte-size type Void for str()")
 		})
@@ -681,7 +642,7 @@ func TestPostCheckFuncCall(t *testing.T) {
 				},
 			}
 
-			err := postCheckFuncCall(res, val, 0, -1, "str")
+			err := postCheckFuncCall(res, val, 0, 0, "str")
 			test.AssertNoErr(t, err)
 			test.AssertEqual(t, res.Btf, val.btf)
 			test.AssertEqual(t, res.Size, int(8))

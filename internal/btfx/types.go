@@ -73,6 +73,15 @@ func IsStr(t btf.Type) bool {
 	return mybtf.IsConstCharPtr(t) || mybtf.IsCharArray(t)
 }
 
+// NewCharArray returns the type char[nelems].
+func NewCharArray(nelems uint32) *btf.Array {
+	return &btf.Array{
+		Index:  &btf.Int{Name: "unsigned int", Size: 4},
+		Type:   &btf.Int{Name: "char", Size: 1, Encoding: btf.Char},
+		Nelems: nelems,
+	}
+}
+
 func IsConst(t btf.Type) bool {
 	for {
 		switch v := t.(type) {

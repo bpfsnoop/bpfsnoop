@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bpfsnoop/bpfsnoop/internal/btfx"
 	"github.com/bpfsnoop/bpfsnoop/internal/test"
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
@@ -189,4 +190,62 @@ func TestCompileByteOrderExpressions(t *testing.T) {
 		}
 	}
 	test.AssertEqual(t, swaps, 2)
+}
+
+func TestEvaluateStrCall(t *testing.T) {
+	for _, tt := range []struct{ expr, want string }{
+		{"str()", "str() must have 1 or 2 arguments"},
+		{"str(skb->cb, a, b)", "str() must have 1 or 2 arguments"},
+		{"str(skb->cb, a)", "str() second argument must be a number"},
+		{"str(skb->cb, 0xFFULL)", "str() second argument must be a number"},
+		{"str(skb->cb, 0)", "str() size must be greater than 0"},
+		{"str(skb->nope)", "failed to evaluate str() argument:"},
+		{"str(skb->len)", "disallow non-{pointer,array} type"},
+		{"str(prog->aux->attach_func_name)", "str() of a pointer must have a size"},
+	} {
+		t.Run(tt.expr, func(t *testing.T) {
+			c := prepareCompiler(t)
+			_, err := c.evaluate(prepareCcExpr(t, tt.expr))
+			test.AssertErrorPrefix(t, err, tt.want)
+		})
+	}
+
+	t.Run("materialization", func(t *testing.T) {
+		c := prepareCompiler(t)
+		c.markRegisterAllUsed()
+		_, err := c.evaluate(prepareCcExpr(t, "str(prog, 16)"))
+		test.AssertErrorPrefix(t, err, "failed to materialize str() argument:")
+		test.AssertTrue(t, errors.Is(err, ErrRegisterNotEnough))
+	})
+
+	// str(x) is the char array x itself, str(x, size) a char array of size
+	// bytes at x.
+	for _, tt := range []struct {
+		expr string
+		btf  btf.Type // nil for the type of x
+	}{
+		{"str(skb->cb)", nil},
+		{"str(skb->cb, 4)", btfx.NewCharArray(4)},
+		{"str(prog->aux->attach_func_name, 16)", btfx.NewCharArray(16)},
+		{"str((void *)prog, 16)", btfx.NewCharArray(16)},
+	} {
+		t.Run(tt.expr, func(t *testing.T) {
+			c := prepareCompiler(t)
+			val, err := c.evaluate(prepareCcExpr(t, tt.expr))
+			test.AssertNoErr(t, err)
+			test.AssertEqual(t, val.kind, exprValueKindMaterialized)
+			if tt.btf != nil {
+				test.AssertEqualBtf(t, val.btf, tt.btf)
+				return
+			}
+
+			x, err := c.evaluate(prepareCcExpr(t, tt.expr).List[0])
+			test.AssertNoErr(t, err)
+			test.AssertEqualBtf(t, val.btf, x.btf)
+		})
+	}
+
+	names, err := ExtractVarNames("str(skb->dev->name, 16)")
+	test.AssertNoErr(t, err)
+	test.AssertEqualSlice(t, names, []string{"skb"})
 }

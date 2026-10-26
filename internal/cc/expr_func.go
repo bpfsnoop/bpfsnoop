@@ -127,24 +127,6 @@ func compileFuncCall(expr *cc.Expr) (funcCallValue, error) {
 			val.typ = EvalResultTypeHex
 		}
 
-	case "str":
-		if len(expr.List) != 1 && len(expr.List) != 2 {
-			return val, fmt.Errorf("%s() must have 1 or 2 arguments", fnName)
-		}
-
-		val.dataSize = -1
-		if len(expr.List) == 2 {
-			val.dataSize, err = parseExprNumber(expr.List[1])
-			if err != nil {
-				return val, fmt.Errorf("%s() second argument must be a number: %w", fnName, err)
-			}
-			if val.dataSize <= 0 {
-				return val, fmt.Errorf("%s() size must be greater than 0", fnName)
-			}
-		}
-
-		val.typ = EvalResultTypeString
-
 	case "pkt":
 		allowedPktTypes := []string{
 			PktTypeEth,
@@ -364,25 +346,17 @@ func postCheckFuncCall(res *EvalResult, val exprValue, dataOffset, dataSize int6
 
 	case EvalResultTypeString:
 		t := mybtf.UnderlyingType(val.btf)
-		_, isPtr := t.(*btf.Pointer)
 		arr, isArray := t.(*btf.Array)
-		if !isPtr && !isArray {
-			return fmt.Errorf("disallow non-{pointer,array} type %v for %s()", t, fnName)
+		if !isArray {
+			return fmt.Errorf("disallow non-array type %v for %s()", t, fnName)
 		}
 
-		if dataSize == -1 {
-			if isPtr {
-				dataSize = 64
-			} else {
-				size, _ := btf.Sizeof(arr.Type)
-				if size != 1 {
-					return fmt.Errorf("disallow non-1-byte-size type %v for %s()", arr.Type, fnName)
-				}
-				dataSize = int64(arr.Nelems)
-			}
+		size, _ := btf.Sizeof(arr.Type)
+		if size != 1 {
+			return fmt.Errorf("disallow non-1-byte-size type %v for %s()", arr.Type, fnName)
 		}
 
-		res.Size = int(dataSize)
+		res.Size = int(arr.Nelems)
 		res.Btf = t
 
 	case EvalResultTypePkt, EvalResultTypeAddr, EvalResultTypePort:
