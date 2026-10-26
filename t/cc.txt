@@ -77,6 +77,42 @@ trigger: ping -c 1 -s 64 127.0.0.1
 
 ---
 
+# compare a char array with a string literal
+name: cc::str-cmp-array
+tag: cc,fnarg,xdp
+test: -k generic_xdp_install --filter-arg 'str(dev->name) == "lo"' --output-arg 'str(dev->name)' --limit-events 1
+match: 'str(dev->name)'="lo"
+trigger: ./xdpcrc -d lo
+
+---
+
+# compare a char pointer with a string literal
+name: cc::str-cmp-ptr
+tag: cc,fnarg
+test: -k security_file_open --filter-arg 'str(file->f_path.dentry->d_name.name, 256) == "bpfsnoop-ptr"' --output-arg 'str(file->f_path.dentry->d_name.name, 256)' --limit-events 1
+match: 'str(file->f_path.dentry->d_name.name, 256)'="bpfsnoop-ptr"
+trigger: d=$(mktemp -d) || exit 1; f="$d/bpfsnoop-ptr"; trap 'rm -f "$f"; rmdir "$d"' EXIT; : > "$f"
+
+---
+
+# output the comparisons with a string literal as bools
+name: cc::str-cmp-output
+tag: cc,fnarg
+test: -k security_file_open --filter-arg 'str(file->f_path.dentry->d_name.name, 256) == "bpfsnoop-output"' --output-arg 'str(file->f_path.dentry->d_name.name, 256) == "bpfsnoop-output"' --output-arg 'str(file->f_path.dentry->d_name.name, 256) != "bpfsnoop-output"' --output-arg '"other" != str(file->f_path.dentry->d_name.name, 256)' --limit-events 1
+match: (bool)'str(file->f_path.dentry->d_name.name, 256) == "bpfsnoop-output"'=0x1/1, (bool)'str(file->f_path.dentry->d_name.name, 256) != "bpfsnoop-output"'=0x0/0, (bool)'"other" != str(file->f_path.dentry->d_name.name, 256)'=0x1/1
+trigger: d=$(mktemp -d) || exit 1; f="$d/bpfsnoop-output"; trap 'rm -f "$f"; rmdir "$d"' EXIT; : > "$f"
+
+---
+
+# Compare 200-byte filenames that differ only in the last byte.
+name: cc::str-cmp-long
+tag: cc,fnarg
+test: -k security_file_open --filter-arg "$(printf 'str(file->f_path.dentry->d_name.name, 256) == "%0200d"' 1)" --output-arg "$(printf 'str(file->f_path.dentry->d_name.name, 256) != "%0200d"' 2)" --limit-events 1
+match: 0000000002"'=0x1/1
+trigger: d=$(mktemp -d) || exit 1; f="$d/$(printf '%0200d' 1)"; trap 'rm -f "$f"; rmdir "$d"' EXIT; : > "$f"
+
+---
+
 # cast void
 name: cc::cast-void
 tag: cc,type-cast
