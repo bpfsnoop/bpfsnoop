@@ -490,3 +490,47 @@ func TestCompileEvalExpr(t *testing.T) {
 		})
 	})
 }
+
+func TestPushPopUsedCallerSavedRegs(t *testing.T) {
+	c := prepareCompiler(t)
+
+	t.Run("used regs", func(t *testing.T) {
+		defer c.reset()
+
+		// Registers are allocated from r8 down, so r5 is the first
+		// caller-saved one in use.
+		c.regalloc.MarkUsed(r0)
+		c.regalloc.MarkUsed(r5)
+
+		c.pushUsedCallerSavedRegs(r8)
+		c.popUsedCallerSavedRegs(r8)
+		test.AssertEqualSlice(t, c.insns, asm.Instructions{
+			asm.StoreMem(rfp, -24, r0, dword),
+			asm.StoreMem(rfp, -16, r5, dword),
+			asm.LoadMem(r5, rfp, -16, dword),
+			asm.LoadMem(r0, rfp, -24, dword),
+		})
+	})
+
+	t.Run("but dst", func(t *testing.T) {
+		defer c.reset()
+
+		c.regalloc.MarkUsed(r0)
+		c.regalloc.MarkUsed(r5)
+
+		c.pushUsedCallerSavedRegs(r5)
+		c.popUsedCallerSavedRegs(r5)
+		test.AssertEqualSlice(t, c.insns, asm.Instructions{
+			asm.StoreMem(rfp, -16, r0, dword),
+			asm.LoadMem(r0, rfp, -16, dword),
+		})
+
+		c.insns = nil
+		c.pushUsedCallerSavedRegs(r0)
+		c.popUsedCallerSavedRegs(r0)
+		test.AssertEqualSlice(t, c.insns, asm.Instructions{
+			asm.StoreMem(rfp, -16, r5, dword),
+			asm.LoadMem(r5, rfp, -16, dword),
+		})
+	})
+}

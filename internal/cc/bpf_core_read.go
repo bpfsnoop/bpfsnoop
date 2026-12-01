@@ -76,12 +76,10 @@ func (c *compiler) coreReadByProbeRead(offset int64, reg asm.Register, lastIdx b
 
 // emitCoreRead emits offset chain using CO-RE (bpf_rdonly_cast).
 func (c *compiler) emitCoreRead(offsets []pendingOffset, reg asm.Register) error {
-	regsNr := 5
-	if c.rdonlyCastFastcall {
-		regsNr = 2
-	}
-	c.pushUsedCallerSavedRegsN(regsNr)
-	defer c.popUsedCallerSavedRegsN(regsNr)
+	// The verifier takes r1-r5 as clobbered by any kfunc call, even a
+	// bpf_fastcall one: that only lets it drop spills and fills it finds.
+	c.pushUsedCallerSavedRegs(reg)
+	defer c.popUsedCallerSavedRegs(reg)
 
 	immReg := asm.R1
 	if reg != immReg {

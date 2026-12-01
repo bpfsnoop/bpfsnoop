@@ -147,3 +147,21 @@ tag: cc,fnarg,xdp
 test: -k generic_xdp_install --filter-arg '(unsigned long long)dev > 0xffffffff' --output-arg 'dev->ifindex'
 match: 'dev->ifindex'=1
 trigger: ./xdpcrc -d lo
+
+---
+
+# values in caller-saved registers across the calls of memory reads
+name: cc::caller-saved-regs
+tag: cc,fnarg,xdp
+test: -k generic_xdp_install --output-arg '((dev->ifindex + dev->ifindex) * (dev->ifindex + dev->ifindex)) * ((dev->ifindex + dev->ifindex) * (dev->ifindex + dev->ifindex))'
+match: * (dev->ifindex + dev->ifindex))'=16
+trigger: ./xdpcrc -d lo
+
+---
+
+# the same with bpf_probe_read_kernel()
+name: cc::caller-saved-regs-probe-read
+tag: cc,fnarg,xdp
+test: -k generic_xdp_install -P --output-arg '((dev->ifindex + dev->ifindex) * (dev->ifindex + dev->ifindex)) * ((dev->ifindex + dev->ifindex) * (dev->ifindex + dev->ifindex))'
+match: * (dev->ifindex + dev->ifindex))'=16
+trigger: ./xdpcrc -d lo

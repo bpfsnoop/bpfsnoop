@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"slices"
 
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
@@ -15,7 +14,6 @@ import (
 
 const (
 	kfuncBpfRdonlyCast = "bpf_rdonly_cast"
-	kfuncFastcall      = "bpf_fastcall"
 )
 
 type btfSpecer interface {
@@ -44,8 +42,7 @@ type compiler struct {
 	maps           map[BPFMapID]BPFMap
 	mapLookupLabel int
 
-	rdonlyCastTypeID   btf.TypeID
-	rdonlyCastFastcall bool
+	rdonlyCastTypeID btf.TypeID
 }
 
 func newCompiler(opts CompileExprOptions) (*compiler, error) {
@@ -96,7 +93,6 @@ func newCompiler(opts CompileExprOptions) (*compiler, error) {
 		return nil, fmt.Errorf("failed to get type ID for kfunc %s: %w", kfuncBpfRdonlyCast, err)
 	}
 
-	c.rdonlyCastFastcall = slices.Contains(fn.Tags, kfuncFastcall)
 	c.rdonlyCastTypeID = rdonlyCastID
 
 	return c, nil

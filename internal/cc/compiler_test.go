@@ -114,7 +114,7 @@ func TestNewCompiler(t *testing.T) {
 
 		c, err := newCompiler(opts)
 		test.AssertNoErr(t, err)
-		test.AssertFalse(t, c.rdonlyCastFastcall)
+		test.AssertEqual(t, c.rdonlyCastTypeID, 0)
 	})
 
 	t.Run("bpf_rdonly_cast find kfunc failure", func(t *testing.T) {
@@ -167,7 +167,7 @@ func TestNewCompiler(t *testing.T) {
 
 	c, err := newCompiler(opts)
 	test.AssertNoErr(t, err)
-	test.AssertFalse(t, c.rdonlyCastFastcall)
+	test.AssertTrue(t, c.rdonlyCastTypeID != 0)
 }
 
 func TestFindType(t *testing.T) {

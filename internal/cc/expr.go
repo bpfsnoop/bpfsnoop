@@ -239,51 +239,41 @@ func CompileEvalExpr(opts CompileExprOptions) (EvalResult, error) {
 	return res, nil
 }
 
-func (c *compiler) pushUsedCallerSavedRegsN(n int) {
-	usedRegNr := 0
-	for i := range n {
-		reg := asm.R1 + asm.Register(i)
-		if c.regalloc.IsUsed(reg) {
-			usedRegNr++
+// usedCallerSavedRegs returns the registers in use among r1-r5, but dst, which
+// gets the result of the call: restoring it would overwrite the result.
+func (c *compiler) usedCallerSavedRegs(dst asm.Register) []asm.Register {
+	var regs []asm.Register
+	for reg := asm.R1; reg <= asm.R5; reg++ {
+		if reg != dst && c.regalloc.IsUsed(reg) {
+			regs = append(regs, reg)
 		}
 	}
+	return regs
+}
 
-	offset := c.reservedStack + usedRegNr*8
-	if c.regalloc.IsUsed(asm.R0) {
+func (c *compiler) pushUsedCallerSavedRegs(dst asm.Register) {
+	regs := c.usedCallerSavedRegs(dst)
+
+	offset := c.reservedStack + len(regs)*8
+	if dst != asm.R0 && c.regalloc.IsUsed(asm.R0) {
 		c.emit(asm.StoreMem(asm.RFP, int16(-offset-8), asm.R0, asm.DWord))
 	}
 
-	for i := range usedRegNr {
-		reg := asm.R1 + asm.Register(i)
+	for i, reg := range regs {
 		c.emit(asm.StoreMem(asm.RFP, int16(-offset+i*8), reg, asm.DWord))
 	}
 }
 
-func (c *compiler) pushUsedCallerSavedRegs() {
-	c.pushUsedCallerSavedRegsN(5)
-}
+func (c *compiler) popUsedCallerSavedRegs(dst asm.Register) {
+	regs := c.usedCallerSavedRegs(dst)
 
-func (c *compiler) popUsedCallerSavedRegsN(n int) {
-	usedRegNr := 0
-	for i := range n {
-		reg := asm.R1 + asm.Register(i)
-		if c.regalloc.IsUsed(reg) {
-			usedRegNr++
-		}
-	}
+	offset := c.reservedStack + len(regs)*8
 
-	offset := c.reservedStack + usedRegNr*8
-
-	for i := range usedRegNr {
-		reg := asm.R1 + asm.Register(i)
+	for i, reg := range regs {
 		c.emit(asm.LoadMem(reg, asm.RFP, int16(-offset+i*8), asm.DWord))
 	}
 
-	if c.regalloc.IsUsed(asm.R0) {
+	if dst != asm.R0 && c.regalloc.IsUsed(asm.R0) {
 		c.emit(asm.LoadMem(asm.R0, asm.RFP, int16(-offset-8), asm.DWord))
 	}
-}
-
-func (c *compiler) popUsedCallerSavedRegs() {
-	c.popUsedCallerSavedRegsN(5)
 }

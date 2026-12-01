@@ -18,6 +18,7 @@ const (
 	r1    = asm.R1
 	r2    = asm.R2
 	r3    = asm.R3
+	r5    = asm.R5
 	r7    = asm.R7
 	r8    = asm.R8
 	rfp   = asm.RFP

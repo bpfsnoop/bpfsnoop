@@ -7,8 +7,8 @@ import "github.com/cilium/ebpf/asm"
 
 // emitProbeRead emits offset chain using bpf_probe_read_kernel.
 func (c *compiler) emitProbeRead(offsets []pendingOffset, reg asm.Register) {
-	c.pushUsedCallerSavedRegs()
-	defer c.popUsedCallerSavedRegs()
+	c.pushUsedCallerSavedRegs(reg)
+	defer c.popUsedCallerSavedRegs(reg)
 
 	if reg != asm.R3 {
 		c.emit(asm.Mov.Reg(asm.R3, reg))

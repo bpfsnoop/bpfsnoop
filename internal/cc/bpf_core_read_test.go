@@ -142,12 +142,8 @@ func TestEmitCoreRead(t *testing.T) {
 	c := prepareCompilerCoreRead(t)
 	c.memMode = MemoryReadModeCoreRead
 
-	t.Run("rdonly cast fastcall", func(t *testing.T) {
-		c.rdonlyCastFastcall = true
-		defer func() {
-			c.rdonlyCastFastcall = false
-			resetCompilerCoreRead(c)
-		}()
+	t.Run("rdonly cast", func(t *testing.T) {
+		defer resetCompilerCoreRead(c)
 
 		val := prepareExprVal(t, c, "skb->dev->ifindex")
 		offsets := val.offsets
@@ -163,6 +159,50 @@ func TestEmitCoreRead(t *testing.T) {
 			asm.Mov.Imm(r2, 6973),
 			bpfKfuncCall(bpfRdonlyCastKfuncID),
 			asm.LoadMem(r8, r0, 224, asm.Word),
+		})
+	})
+
+	t.Run("r5 in use", func(t *testing.T) {
+		defer resetCompilerCoreRead(c)
+
+		// The kfunc call clobbers r5, even if it's bpf_fastcall.
+		c.regalloc.registers[r5] = true
+
+		val := prepareExprVal(t, c, "skb->dev->ifindex")
+		err := c.emitCoreRead(val.offsets, r8)
+		test.AssertNoErr(t, err)
+		test.AssertEqualSlice(t, c.insns, asm.Instructions{
+			asm.StoreMem(rfp, -16, r5, dword),
+			asm.Mov.Reg(r1, r8),
+			asm.Mov.Imm(r2, 1875),
+			bpfKfuncCall(bpfRdonlyCastKfuncID),
+			asm.LoadMem(r1, r0, 16, dword),
+			asm.JEq.Imm(r1, 0, c.labelExit),
+			asm.Mov.Imm(r2, 6973),
+			bpfKfuncCall(bpfRdonlyCastKfuncID),
+			asm.LoadMem(r8, r0, 224, asm.Word),
+			asm.LoadMem(r5, rfp, -16, dword),
+		})
+	})
+
+	t.Run("result in r5", func(t *testing.T) {
+		defer resetCompilerCoreRead(c)
+
+		// r5 holds the result, so it's neither saved nor restored.
+		c.regalloc.registers[r5] = true
+
+		val := prepareExprVal(t, c, "skb->dev->ifindex")
+		err := c.emitCoreRead(val.offsets, r5)
+		test.AssertNoErr(t, err)
+		test.AssertEqualSlice(t, c.insns, asm.Instructions{
+			asm.Mov.Reg(r1, r5),
+			asm.Mov.Imm(r2, 1875),
+			bpfKfuncCall(bpfRdonlyCastKfuncID),
+			asm.LoadMem(r1, r0, 16, dword),
+			asm.JEq.Imm(r1, 0, c.labelExit),
+			asm.Mov.Imm(r2, 6973),
+			bpfKfuncCall(bpfRdonlyCastKfuncID),
+			asm.LoadMem(r5, r0, 224, asm.Word),
 		})
 	})
 
@@ -349,9 +389,6 @@ func TestEmitCoreRead(t *testing.T) {
 
 	t.Run("last is u64", func(t *testing.T) {
 		defer resetCompilerCoreRead(c)
-
-		c.rdonlyCastFastcall = true
-		defer func() { c.rdonlyCastFastcall = false }()
 
 		c.regalloc.registers[r0] = true
 		c.regalloc.registers[r1] = true
