@@ -69,6 +69,14 @@ func newEventRingbufReaders() (*ebpf.Map, rbReaders, error) {
 	return events, readers, nil
 }
 
+type eventMapSlot struct {
+	cpu    uint32
+	ring   *ebpf.Map
+	reader *ringbuf.Reader
+}
+
+type eventMapSlots []eventMapSlot
+
 // populateEventMapSlots retains readers so subsequent requests need neither
 // map-in-map operations nor new ring-buffer mappings.
 func populateEventMapSlots(events *ebpf.Map, inner *ebpf.MapSpec, readers map[int]*ringbuf.Reader) error {
@@ -77,50 +85,101 @@ func populateEventMapSlots(events *ebpf.Map, inner *ebpf.MapSpec, readers map[in
 		return fmt.Errorf("read online CPUs: %w", err)
 	}
 
+	slots := make(eventMapSlots, 0, len(cpus))
 	for _, cpu := range cpus {
 		if uint32(cpu) >= events.MaxEntries() {
 			return fmt.Errorf("online CPU %d exceeds ring-buffer map size %d", cpu, events.MaxEntries())
 		}
+		if readers[cpu] == nil {
+			slots = append(slots, eventMapSlot{cpu: uint32(cpu)})
+		}
 	}
 
+	// Keep each inner map FD open until the outer map owns a reference.
+	defer slots.close()
+	if err := slots.open(inner); err != nil {
+		return err
+	}
+
+	if err := slots.install(events); err != nil {
+		return err
+	}
+
+	for i := range slots {
+		slot := &slots[i]
+		readers[int(slot.cpu)] = slot.reader
+		slot.reader = nil
+	}
+	return nil
+}
+
+func (slots eventMapSlots) close() {
+	for _, slot := range slots {
+		if slot.reader != nil {
+			_ = slot.reader.Close()
+		}
+		if slot.ring != nil {
+			_ = slot.ring.Close()
+		}
+	}
+}
+
+func (slots eventMapSlots) open(inner *ebpf.MapSpec) error {
 	var group errgroup.Group
 	group.SetLimit(16)
-	created := make([]*ringbuf.Reader, len(cpus))
-	for i, cpu := range cpus {
-		if readers[cpu] != nil {
-			continue
-		}
-
+	for i := range slots {
+		slot := &slots[i]
 		group.Go(func() error {
 			m, err := ebpf.NewMap(inner)
 			if err != nil {
-				return fmt.Errorf("CPU %d: create ring buffer: %w", cpu, err)
-			}
-			defer m.Close()
-
-			if err := events.Put(uint32(cpu), m); err != nil {
-				return fmt.Errorf("CPU %d: populate ring buffer: %w", cpu, err)
+				return fmt.Errorf("CPU %d: create ring buffer: %w", slot.cpu, err)
 			}
 
-			reader, err := ringbuf.NewReader(m)
+			slot.ring = m
+			slot.reader, err = ringbuf.NewReader(m)
 			if err != nil {
-				return fmt.Errorf("CPU %d: create reader: %w", cpu, err)
+				return fmt.Errorf("CPU %d: create reader: %w", slot.cpu, err)
 			}
-
-			created[i] = reader
 			return nil
 		})
 	}
+	return group.Wait()
+}
 
-	err = group.Wait()
-
-	// Collect all successes even on failure, so the owner closes every handle.
-	for i, reader := range created {
-		if reader != nil {
-			readers[cpus[i]] = reader
-		}
+func (slots eventMapSlots) install(events *ebpf.Map) error {
+	keys := make([]uint32, len(slots))
+	fds := make([]uint32, len(slots))
+	for i, slot := range slots {
+		keys[i] = slot.cpu
+		fds[i] = uint32(slot.ring.FD())
 	}
-	return err
+
+	// Batch updates amortize the kernel's map-in-map RCU wait.
+	n, err := events.BatchUpdate(keys, fds, nil)
+	switch {
+	case errors.Is(err, ebpf.ErrNotSupported), errors.Is(err, unix.EOPNOTSUPP):
+		return slots.installGroup(events)
+	case err != nil:
+		return fmt.Errorf("populate ring buffers after %d of %d updates: %w", n, len(slots), err)
+	case n != len(slots):
+		return fmt.Errorf("populated %d of %d ring buffers", n, len(slots))
+	default:
+		return nil
+	}
+}
+
+func (slots eventMapSlots) installGroup(events *ebpf.Map) error {
+	var group errgroup.Group
+	group.SetLimit(16)
+	for _, slot := range slots {
+		group.Go(func() error {
+			if err := events.Put(slot.cpu, slot.ring); err != nil {
+				return fmt.Errorf("CPU %d: populate ring buffer: %w", slot.cpu, err)
+			}
+			return nil
+		})
+	}
+	return group.Wait()
 }
 
 // init connects the configured handler to maps and metadata created by Boot.
