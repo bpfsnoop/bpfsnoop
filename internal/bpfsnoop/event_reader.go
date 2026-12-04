@@ -145,8 +145,9 @@ func (r *eventReader) cleanup() {
 	}
 }
 
-// run parses records concurrently and consumes events serially. Only per-CPU
-// ordering is guaranteed. All workers stop before output cleanup.
+// run parses records concurrently and consumes events serially. Each session
+// uses one ring buffer, which preserves its record order across CPU migration.
+// All workers stop before output cleanup.
 func (r *eventReader) run(ctx context.Context, readers map[int]*ringbuf.Reader, maxEvents uint, reused bool) error {
 	r.readers = readers
 	if len(r.readers) == 0 {

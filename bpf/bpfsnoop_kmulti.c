@@ -67,18 +67,6 @@ filter_kmulti(__u64 *args, __u64 session_id)
     return filter_arg(args) && filter_pkt(args, session_id);
 }
 
-static __always_inline __u64
-gen_session_id(__u64 func_ip)
-{
-    __u32 rnd = bpf_get_prandom_u32();
-
-    /* Don't rely on attach_cookie for kprobe.multi: one program can be
-     * attached to many symbols and cookie isn't guaranteed to identify each
-     * target unless userspace explicitly populates per-symbol cookies.
-     */
-    return ((__u64) rnd) << 32 | (func_ip & 0xFFFFFFFF);
-}
-
 static __always_inline int
 emit_bpfsnoop_kmulti_event(struct pt_regs *ctx)
 {
@@ -87,17 +75,19 @@ emit_bpfsnoop_kmulti_event(struct pt_regs *ctx)
     __u64 retval = 0, session_id = 0;
     struct bpfsnoop_lbr_data *lbr;
     __u64 args[MAX_FN_ARGS] = {};
+    __u32 cpu, ring_cpu, pid;
     __u64 pid_tgid, func_ip;
     enum bpfsnoop_mode mode;
     bool can_output_lbr;
     __u16 event_type;
-    __u32 cpu, pid;
     __u8 comm[16];
 
     if (!ready)
         return BPF_OK;
 
     cpu = bpf_get_smp_processor_id() & CPU_MASK;
+    ring_cpu = cpu;
+
     lbr = &bpfsnoop_lbr_buff[has_percpu_data ? 0 : cpu];
     mode = get_bpfsnoop_mode(ctx);
 
@@ -126,7 +116,11 @@ emit_bpfsnoop_kmulti_event(struct pt_regs *ctx)
 
     switch (mode) {
     case BPFSNOOP_MODE_SESSION_ENTRY:
-        session_id = gen_session_id(func_ip);
+        /*
+         * One kprobe.multi program can trace several symbols. Use the
+         * function IP as the hint because attach cookies may be absent.
+         */
+        session_id = bpfsnoop_session_id(gen_session_id(func_ip), cpu);
         if (!bpfsnoop_session_enter(ctx, pid_tgid, func_ip, session_id,
                                     filter_kmulti(args, session_id),
                                     &session_id, cfg->flags.is_session,
@@ -141,6 +135,8 @@ emit_bpfsnoop_kmulti_event(struct pt_regs *ctx)
                                    cfg->flags.graph_mode || cfg->flags.insn_mode))
             return BPF_OK;
 
+        /* Session exits use the entry ID minus one on the wire. */
+        ring_cpu = bpfsnoop_session_cpu(session_id + 1);
         event_type = BPFSNOOP_EVENT_TYPE_FUNC_EXIT;
         output_pkt = false;
         output_arg = false;
@@ -158,7 +154,7 @@ emit_bpfsnoop_kmulti_event(struct pt_regs *ctx)
     }
 
     return output_event(ctx, event_type, session_id, func_ip,
-                        cpu, pid, comm, lbr, can_output_lbr, args, retval, output_pkt,
+                        cpu, ring_cpu, pid, comm, lbr, can_output_lbr, args, retval, output_pkt,
                         output_arg, true);
 }
 

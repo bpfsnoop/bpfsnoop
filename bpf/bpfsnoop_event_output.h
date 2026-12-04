@@ -25,7 +25,7 @@ copy_comm(__u8 dst[16], __u8 src[16])
 
 static __always_inline int
 output_event(void *ctx, __u16 event_type, __u64 session_id, __u64 func_ip,
-             __u32 cpu, __u32 pid, __u8 comm[16], struct bpfsnoop_lbr_data *lbr,
+             __u32 cpu, __u32 ring_cpu, __u32 pid, __u8 comm[16], struct bpfsnoop_lbr_data *lbr,
              bool can_output_lbr, __u64 *args, __u64 retval, bool can_output_pkt,
              bool can_output_arg, bool filter_pass)
 {
@@ -34,7 +34,7 @@ output_event(void *ctx, __u16 event_type, __u64 session_id, __u64 func_ip,
     size_t buffer_sz;
     void *ringbuf;
 
-    ringbuf = bpfsnoop_event_ringbuf(cpu);
+    ringbuf = bpfsnoop_event_ringbuf(ring_cpu);
     if (!ringbuf)
         return BPF_OK;
 

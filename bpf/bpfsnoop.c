@@ -48,20 +48,13 @@ get_tracee_caller_fp(void *ctx, bool retval)
     return fp_caller;
 }
 
-static __always_inline __u64
-gen_session_id(__u64 fp)
-{
-    __u32 rnd = bpf_get_prandom_u32();
-
-    return ((__u64) rnd) << 32 | (fp & 0xFFFFFFFF);
-}
-
 static __always_inline int
 emit_bpfsnoop_event(void *ctx)
 {
     struct bpfsnoop_lbr_data *lbr;
     __u64 args[MAX_FN_ARGS + 1];
     __u64 fp, session_id = 0;
+    __u32 cpu, ring_cpu, pid;
     enum bpfsnoop_mode mode;
     bool filter_pass = true;
     __u64 pid_tgid, func_ip;
@@ -69,13 +62,14 @@ emit_bpfsnoop_event(void *ctx)
     __u64 retval = 0;
     __u16 event_type;
     bool output_pkt;
-    __u32 cpu, pid;
     __u8 comm[16];
 
     if (!ready)
         return BPF_OK;
 
     cpu = bpf_get_smp_processor_id() & CPU_MASK;
+    ring_cpu = cpu;
+
     lbr = &bpfsnoop_lbr_buff[has_percpu_data ? 0 : cpu];
 
     mode = get_bpfsnoop_mode(ctx);
@@ -113,7 +107,7 @@ emit_bpfsnoop_event(void *ctx)
 
     switch (mode) {
     case BPFSNOOP_MODE_SESSION_ENTRY:
-        session_id = gen_session_id(fp);
+        session_id = bpfsnoop_session_id(gen_session_id(fp), cpu);
         filter_pass = cfg->flags.deferred_filter ? true : filter(args, session_id);
         if (!bpfsnoop_session_enter(ctx, pid_tgid, func_ip, session_id, filter_pass,
                                     &session_id, cfg->flags.is_session,
@@ -130,6 +124,7 @@ emit_bpfsnoop_event(void *ctx)
         if (cfg->flags.deferred_filter)
             filter_pass = filter(args, session_id);
 
+        ring_cpu = bpfsnoop_session_cpu(session_id + 1 /* entry session_id */);
         event_type = BPFSNOOP_EVENT_TYPE_FUNC_EXIT;
         break;
 
@@ -156,7 +151,7 @@ emit_bpfsnoop_event(void *ctx)
 
     output_pkt = cfg->flags.output_pkt;
     output_pkt = output_pkt && (event_type == BPFSNOOP_EVENT_TYPE_FUNC_EXIT || !cfg->flags.pkt_retval);
-    return output_event(ctx, event_type, session_id, func_ip, cpu, pid, comm,
+    return output_event(ctx, event_type, session_id, func_ip, cpu, ring_cpu, pid, comm,
                         lbr, can_output_lbr, args, retval, output_pkt,
                         cfg->flags.output_arg, filter_pass);
 }

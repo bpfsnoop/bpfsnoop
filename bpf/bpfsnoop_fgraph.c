@@ -153,7 +153,6 @@ int BPF_PROG(bpfsnoop_fgraph)
     bool is_entry;
     int depth = 0;
     void *buffer;
-    __u32 cpu;
 
     if (!ready)
         return BPF_OK;
@@ -166,8 +165,7 @@ int BPF_PROG(bpfsnoop_fgraph)
     if (!session_id)
         return BPF_OK;
 
-    cpu = bpf_get_smp_processor_id();
-    ringbuf = bpfsnoop_event_ringbuf(cpu);
+    ringbuf = bpfsnoop_event_ringbuf(bpfsnoop_session_cpu(session_id));
     if (!ringbuf)
         return BPF_OK;
 
@@ -199,7 +197,7 @@ int BPF_PROG(bpfsnoop_fgraph)
     evt->kernel_ts = (__u32) bpf_ktime_get_ns();
     evt->session_id = session_id;
     evt->func_ip = cfg->func_ip;
-    evt->cpu = cpu;
+    evt->cpu = bpf_get_smp_processor_id();
     evt->depth = depth;
 
     buffer += sizeof(*evt);

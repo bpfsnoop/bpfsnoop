@@ -7,6 +7,7 @@
 
 #include "bpfsnoop_event.h"
 #include "bpfsnoop_sess.h"
+#include "bpfsnoop_session.h"
 
 volatile const __u64 INSN_IP = 0;
 volatile const __u64 FUNC_IP = 0;
@@ -37,7 +38,6 @@ int bpfsnoop_insn(struct pt_regs *ctx)
     struct bpfsnoop_insn_event *evt;
     __u64 session_id;
     void *ringbuf;
-    __u32 cpu;
 
     if (!ready)
         return BPF_OK;
@@ -46,8 +46,7 @@ int bpfsnoop_insn(struct pt_regs *ctx)
     if (!session_id)
         return BPF_OK;
 
-    cpu = bpf_get_smp_processor_id();
-    ringbuf = bpfsnoop_event_ringbuf(cpu);
+    ringbuf = bpfsnoop_event_ringbuf(bpfsnoop_session_cpu(session_id));
     if (!ringbuf)
         return BPF_OK;
 
@@ -60,7 +59,7 @@ int bpfsnoop_insn(struct pt_regs *ctx)
     evt->kernel_ts = (__u32) bpf_ktime_get_ns();
     evt->session_id = session_id;
     evt->insn_ip = INSN_IP;
-    evt->cpu = cpu;
+    evt->cpu = bpf_get_smp_processor_id();
 
     bpf_ringbuf_submit(evt, 0);
 
