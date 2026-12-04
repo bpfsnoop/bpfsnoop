@@ -85,11 +85,7 @@ publish: local_release
 
 .PHONY: testcc
 testcc:
-	@go clean -testcache
-	go test -race -timeout 60s -coverpkg=./internal/cc -coverprofile=coverage.txt -covermode atomic ./internal/cc
-	go tool cover -func=coverage.txt
-	@rm -f coverage.txt
-	@go clean -testcache
+	@bash scripts/test-cc.sh
 
 .PHONY: fixup
 fixup: $(BPF_GO_SRC) $(XDPCRC_OBJ)

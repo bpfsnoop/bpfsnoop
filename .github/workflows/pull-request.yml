@@ -42,6 +42,9 @@ jobs:
           make fixup
           git diff --exit-code
 
+      - name: Require full internal/cc coverage
+        run: make testcc
+
       - name: Run local tests
         run: sudo make testlocal
 

@@ -834,6 +834,11 @@ func TestShouldWiden(t *testing.T) {
 	byteType := &btf.Int{Name: "u8", Size: 1}
 	intType := &btf.Int{Name: "u32", Size: 4}
 	longType := &btf.Int{Name: "u64", Size: 8}
+	// Sizeof exhausts its resolution budget before reaching the integer.
+	var deepType btf.Type = byteType
+	for range 32 {
+		deepType = &btf.Const{Type: deepType}
+	}
 	for _, tt := range []struct {
 		name   string
 		source btf.Type
@@ -854,6 +859,7 @@ func TestShouldWiden(t *testing.T) {
 		{"struct source", &btf.Struct{Size: 1}, intType, false},
 		{"void source", &btf.Void{}, intType, false},
 		{"unsized target", byteType, &btf.Fwd{Name: "unknown"}, false},
+		{"source exceeds size resolution depth", deepType, intType, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			test.AssertEqual(t, shouldWiden(tt.source, tt.target), tt.want)
