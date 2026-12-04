@@ -89,9 +89,11 @@ func compileFuncCall(expr *cc.Expr) (funcCallValue, error) {
 		err error
 	)
 
-	val.expr = expr.List[0]
-
 	fnName := expr.Left.Text
+	if len(expr.List) == 0 {
+		return val, fmt.Errorf("invalid function call %s()", fnName)
+	}
+	val.expr = expr.List[0]
 	switch fnName {
 	case "buf", "slice", "hex":
 		switch len(expr.List) {
@@ -305,7 +307,7 @@ func compileFuncCall(expr *cc.Expr) (funcCallValue, error) {
 		val.dataSize = 8 // Assuming histogram data size is 8 bytes, aka uint64
 
 	default:
-		return val, fmt.Errorf("unknown function call: %s", fnName)
+		return val, fmt.Errorf("invalid function call %s()", fnName)
 	}
 
 	return val, err

@@ -6,6 +6,8 @@ package cc
 import (
 	"testing"
 
+	"github.com/cilium/ebpf/btf"
+
 	"github.com/bpfsnoop/bpfsnoop/internal/test"
 )
 
@@ -39,4 +41,48 @@ func TestExtractVarNames(t *testing.T) {
 		test.AssertNoErr(t, err)
 		test.AssertEqualSlice(t, names, []string{"skb"})
 	})
+}
+
+func TestAnalyzeExprRejectsInvalidCalls(t *testing.T) {
+	t.Run("nonconstant callee", func(t *testing.T) {
+		_, err := AnalyzeOutputExpr("(h2ns)(n)")
+		test.AssertErrorPrefix(t, err, "function call must have a constant name")
+	})
+
+	for _, tt := range []struct {
+		name   string
+		expr   string
+		callee string
+	}{
+		{"output helper", "hex(skb->head, 4) == 0", "hex"},
+		{"unknown helper", "typo(skb->len) == 0", "typo"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			want := "invalid function call " + tt.callee + "()"
+			_, err := AnalyzeOutputExpr(tt.expr)
+			test.AssertErrorPrefix(t, err, want)
+
+			_, err = CompileFilterExpr(CompileExprOptions{
+				Expr:      tt.expr,
+				Params:    []btf.FuncParam{{Name: "skb", Type: getSkbBtf(t)}},
+				Spec:      testBtf,
+				Kernel:    testBtf,
+				LabelExit: "__label_exit",
+			})
+			test.AssertErrorPrefix(t, err, "failed to evaluate expression: "+want)
+		})
+	}
+}
+
+func TestAnalyzeOutputHelper(t *testing.T) {
+	const expr = "hex(skb->head, 4)"
+	analysis, err := AnalyzeOutputExpr(expr)
+	test.AssertNoErr(t, err)
+	test.AssertEqualSlice(t, analysis.Vars, []string{"skb"})
+
+	_, err = AnalyzeFilterExpr(expr)
+	test.AssertErrorPrefix(t, err, "invalid function call hex()")
+
+	_, err = AnalyzeOutputExpr("hex()")
+	test.AssertErrorPrefix(t, err, "invalid function call hex()")
 }

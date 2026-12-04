@@ -101,18 +101,18 @@ func sameUnderlyingType(left, right btf.Type) bool {
 // MatchRetvalType reports whether the typed $retval in expr matches a declared
 // return type after typedef and qualifier wrappers are removed.
 func MatchRetvalType(expr string, returnType btf.Type, spec, kernel *btf.Spec) (bool, error) {
-	analysis, err := AnalyzeExpr(expr)
+	analysis, err := AnalyzeOutputExpr(expr)
 	if err != nil {
 		return false, err
 	}
 	return matchRetvalType(analysis, returnType, spec, kernel)
 }
 
-func prepareCompileOptions(opts CompileExprOptions) (CompileExprOptions, error) {
+func prepareCompileOptions(opts CompileExprOptions, allowOutputHelper bool) (CompileExprOptions, error) {
 	if !strings.Contains(opts.Expr, RetvalName) {
 		return opts, nil
 	}
-	analysis, err := AnalyzeExpr(opts.Expr)
+	analysis, err := analyzeExpr(opts.Expr, allowOutputHelper)
 	if err != nil {
 		return opts, err
 	}

@@ -66,7 +66,7 @@ func readKernelData(expr string, helpers *Helpers) (kernelReadOutput, error) {
 	}
 	krnl := getKernelBTF()
 
-	analysis, err := cc.AnalyzeExpr(arg.expr)
+	analysis, err := cc.AnalyzeOutputExpr(arg.expr)
 	if err != nil {
 		return kernelReadOutput{}, fmt.Errorf("failed to analyze the expr: %w", err)
 	}

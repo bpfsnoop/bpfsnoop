@@ -47,7 +47,7 @@ type CompileExprOptions struct {
 
 func CompileFilterExpr(opts CompileExprOptions) (asm.Instructions, error) {
 	var err error
-	opts, err = prepareCompileOptions(opts)
+	opts, err = prepareCompileOptions(opts, false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to prepare expression: %w", err)
 	}
@@ -151,7 +151,7 @@ type EvalResult struct {
 func CompileEvalExpr(opts CompileExprOptions) (EvalResult, error) {
 	var res EvalResult
 	var err error
-	opts, err = prepareCompileOptions(opts)
+	opts, err = prepareCompileOptions(opts, true)
 	if err != nil {
 		return res, fmt.Errorf("failed to prepare expression: %w", err)
 	}

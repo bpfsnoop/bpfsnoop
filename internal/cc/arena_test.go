@@ -88,7 +88,7 @@ func TestAnalyzeArena(t *testing.T) {
 		{`arena->user_vm_start`, nil, []string{"arena"}},
 	} {
 		t.Run(tt.expr, func(t *testing.T) {
-			analysis, err := AnalyzeExpr(tt.expr)
+			analysis, err := AnalyzeOutputExpr(tt.expr)
 			test.AssertNoErr(t, err)
 			test.AssertEqualSlice(t, analysis.Maps, tt.maps)
 			test.AssertEqualSlice(t, analysis.Vars, tt.vars)
@@ -102,7 +102,7 @@ func TestAnalyzeArena(t *testing.T) {
 		{`arena(n)`, "first argument must be an integer ID or a string name"},
 	} {
 		t.Run(tt.expr, func(t *testing.T) {
-			_, err := AnalyzeExpr(tt.expr)
+			_, err := AnalyzeOutputExpr(tt.expr)
 			test.AssertHaveErr(t, err)
 			test.AssertStrContains(t, err.Error(), tt.err)
 		})

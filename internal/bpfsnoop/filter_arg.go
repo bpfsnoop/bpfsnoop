@@ -55,7 +55,7 @@ func prepareFuncArgument(expr string) (funcArgument, error) {
 	var arg funcArgument
 	arg.expr = expr
 
-	analysis, err := cc.AnalyzeExpr(expr)
+	analysis, err := cc.AnalyzeFilterExpr(expr)
 	if err != nil {
 		return arg, fmt.Errorf("failed to extract var names from %s: %w", expr, err)
 	}

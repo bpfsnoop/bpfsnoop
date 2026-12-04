@@ -78,7 +78,7 @@ func (c *compiler) evaluateCall(expr *cc.Expr) (exprValue, error) {
 		return c.evaluateStrCall(expr)
 
 	default:
-		return exprValue{}, fmt.Errorf("unsupported function call in expression: %s", name)
+		return exprValue{}, fmt.Errorf("invalid function call %s()", name)
 	}
 }
 

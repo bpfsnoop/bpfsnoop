@@ -22,7 +22,7 @@ func TestEvaluateCallErrors(t *testing.T) {
 		want string
 	}{
 		{"(h2ns)(n)", "function call must have a constant name"},
-		{"unknown(n)", "unsupported function call in expression: unknown"},
+		{"unknown(n)", "invalid function call unknown()"},
 	} {
 		t.Run(tt.expr, func(t *testing.T) {
 			c := prepareCompiler(t)

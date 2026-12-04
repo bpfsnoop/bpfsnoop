@@ -4,6 +4,7 @@
 package cc
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,7 +34,17 @@ type ExprAnalysis struct {
 	retvalExpr   *c2go.Expr
 }
 
-func AnalyzeExpr(expr string) (ExprAnalysis, error) {
+// AnalyzeOutputExpr analyzes an expression and permits top-level output helpers.
+func AnalyzeOutputExpr(expr string) (ExprAnalysis, error) {
+	return analyzeExpr(expr, true)
+}
+
+// AnalyzeFilterExpr analyzes a filter without permitting output helpers.
+func AnalyzeFilterExpr(expr string) (ExprAnalysis, error) {
+	return analyzeExpr(expr, false)
+}
+
+func analyzeExpr(expr string, allowOutputHelper bool) (ExprAnalysis, error) {
 	newExpr := rewriteRetval(expr)
 	hasRetval := newExpr != expr
 
@@ -51,11 +62,13 @@ func AnalyzeExpr(expr string) (ExprAnalysis, error) {
 		varsExpr = e.List[0]
 	}
 
-	var stack []*c2go.Expr
-	uses, castUses := 0, 0
-	var castErr error
-	var mapErr error
-	seen := make(map[*c2go.Expr]bool)
+	var (
+		stack       []*c2go.Expr
+		uses        int
+		castUses    int
+		analysisErr error
+		seen        = make(map[*c2go.Expr]bool)
+	)
 
 	c2go.Walk(e, func(node c2go.Syntax) {
 		v, ok := node.(*c2go.Expr)
@@ -64,10 +77,23 @@ func AnalyzeExpr(expr string) (ExprAnalysis, error) {
 		}
 		stack = append(stack, v)
 
+		if v.Op == c2go.Call {
+			switch {
+			case v.Left.Op != c2go.Name:
+				analysisErr = errors.Join(analysisErr, fmt.Errorf("function call must have a constant name"))
+			case isBuiltinFunc(v.Left.Text):
+			case allowOutputHelper && v == e:
+				_, err := compileFuncCall(v)
+				analysisErr = errors.Join(analysisErr, err)
+			default:
+				analysisErr = errors.Join(analysisErr, fmt.Errorf("invalid function call %s()", v.Left.Text))
+			}
+		}
+
 		if v.Op == c2go.Call && v.Left.Op == c2go.Name && isMapFunc(v.Left.Text) {
 			mapID, err := expr2mapID(v)
 			if err != nil {
-				mapErr = err
+				analysisErr = errors.Join(analysisErr, err)
 			} else {
 				analysis.Maps = append(analysis.Maps, mapID)
 				seen[v.List[0]] = true
@@ -88,7 +114,7 @@ func AnalyzeExpr(expr string) (ExprAnalysis, error) {
 				break
 			}
 			if !validRetvalCast(parent.Type) {
-				castErr = fmt.Errorf("%s has invalid non-scalar cast %q", RetvalName, parent.Type.String())
+				analysisErr = errors.Join(analysisErr, fmt.Errorf("%s has invalid non-scalar cast %q", RetvalName, parent.Type.String()))
 				break
 			}
 			castUses++
@@ -97,7 +123,7 @@ func AnalyzeExpr(expr string) (ExprAnalysis, error) {
 				analysis.retvalExpr = parent
 				analysis.RetvalCast = cast
 			} else if analysis.RetvalCast != cast {
-				castErr = fmt.Errorf("%s has conflicting casts %q and %q", RetvalName, analysis.RetvalCast, cast)
+				analysisErr = errors.Join(analysisErr, fmt.Errorf("%s has conflicting casts %q and %q", RetvalName, analysis.RetvalCast, cast))
 			}
 			break
 		}
@@ -107,17 +133,14 @@ func AnalyzeExpr(expr string) (ExprAnalysis, error) {
 		}
 	})
 
-	if mapErr != nil {
-		return analysis, mapErr
+	if analysisErr != nil {
+		return analysis, analysisErr
 	}
 
 	slices.SortFunc(analysis.Maps, func(a, b BPFMapID) int { return strings.Compare(a.String(), b.String()) })
 	analysis.Maps = slices.Compact(analysis.Maps)
 
 	if hasRetval {
-		if castErr != nil {
-			return analysis, castErr
-		}
 		if analysis.retvalExpr == nil || castUses != uses {
 			return analysis, fmt.Errorf("%s requires an explicit concrete cast", RetvalName)
 		}
@@ -150,6 +173,6 @@ func AnalyzeExpr(expr string) (ExprAnalysis, error) {
 }
 
 func ExtractVarNames(expr string) ([]string, error) {
-	analysis, err := AnalyzeExpr(expr)
+	analysis, err := AnalyzeOutputExpr(expr)
 	return analysis.Vars, err
 }

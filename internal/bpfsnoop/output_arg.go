@@ -73,7 +73,7 @@ func prepareArgOutput(expr string) (funcArgumentOutput, error) {
 	var arg funcArgumentOutput
 	arg.expr = strings.TrimSpace(expr)
 
-	analysis, err := cc.AnalyzeExpr(arg.expr)
+	analysis, err := cc.AnalyzeOutputExpr(arg.expr)
 	if err != nil {
 		return arg, fmt.Errorf("failed to analyze expr '%s': %w", arg.expr, err)
 	}

@@ -379,7 +379,7 @@ func TestCompileEvalExpr(t *testing.T) {
 			},
 		})
 		test.AssertHaveErr(t, err)
-		test.AssertErrorPrefix(t, err, "failed to compile function call: unknown function call: xxx")
+		test.AssertErrorPrefix(t, err, "failed to compile function call: invalid function call xxx()")
 	})
 
 	t.Run("evaluate failed", func(t *testing.T) {

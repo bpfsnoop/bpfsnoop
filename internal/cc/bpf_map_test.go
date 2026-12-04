@@ -63,7 +63,7 @@ func TestAnalyzeMapLookups(t *testing.T) {
 		{`map_lookup("counts", (int *)0x1234)`, []BPFMapID{{Name: "counts"}}, nil},
 	} {
 		t.Run(tt.expr, func(t *testing.T) {
-			analysis, err := AnalyzeExpr(tt.expr)
+			analysis, err := AnalyzeOutputExpr(tt.expr)
 			test.AssertNoErr(t, err)
 			test.AssertEqualSlice(t, analysis.Maps, tt.maps)
 			test.AssertEqualSlice(t, analysis.Vars, tt.vars)
@@ -90,7 +90,7 @@ func TestMapLookupSelectors(t *testing.T) {
 		`map_lookup(id:42, key)`,
 	} {
 		t.Run(expr, func(t *testing.T) {
-			_, err := AnalyzeExpr(expr)
+			_, err := AnalyzeOutputExpr(expr)
 			test.AssertHaveErr(t, err)
 		})
 	}
@@ -413,9 +413,9 @@ func TestMapLookupAlias(t *testing.T) {
 				test.AssertEqual(t, strings.ReplaceAll(aliasErr.Error(), "map_lookup()", "bpf_map_lookup_elem()"), helperErr.Error())
 			}
 			test.AssertEqual(t, fmt.Sprint(alias.insns), fmt.Sprint(helper.insns))
-			a, err := AnalyzeExpr(aliasExpr)
+			a, err := AnalyzeOutputExpr(aliasExpr)
 			test.AssertNoErr(t, err)
-			b, err := AnalyzeExpr(helperExpr)
+			b, err := AnalyzeOutputExpr(helperExpr)
 			test.AssertNoErr(t, err)
 			test.AssertEqualSlice(t, a.Maps, b.Maps)
 			test.AssertEqualSlice(t, a.Vars, b.Vars)

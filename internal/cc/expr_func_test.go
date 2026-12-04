@@ -491,7 +491,7 @@ func TestCompileFuncCall(t *testing.T) {
 
 		_, err = compileFuncCall(expr)
 		test.AssertHaveErr(t, err)
-		test.AssertErrorPrefix(t, err, "unknown function call: unsupported")
+		test.AssertErrorPrefix(t, err, "invalid function call unsupported()")
 	})
 }
 
