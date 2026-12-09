@@ -10,7 +10,7 @@ log_dir=${VIMTO_LOG_DIR:-log/vimto}
 test_timeout=${VIMTO_TIMEOUT:-30m}
 
 if ! command -v "$vimto" > /dev/null; then
-  echo "vimto not found; install it with CGO_ENABLED=0 go install lmb.io/vimto@latest" >&2
+  echo "vimto not found; install it with CGO_ENABLED=0 go install github.com/go-vimto/vimto@latest" >&2
   exit 1
 fi
 if [[ $# == 0 ]]; then
