@@ -68,16 +68,6 @@ func getFuncParams(fn *btf.Func) ([]FuncParamFlags, FuncParamFlags, error) {
 	return params, ret, nil
 }
 
-func getProgFunc(fns btf.FuncOffsets, funcName string) (int, error) {
-	for i, fn := range fns {
-		if fn.Func.Name == funcName {
-			return i, nil
-		}
-	}
-
-	return -1, fmt.Errorf("failed to find func %s", funcName)
-}
-
 func (p *bpfProgs) canTrace(prog *ebpf.Program, id ebpf.ProgramID) bool {
 	if prog.Type() != ebpf.Tracing {
 		return true
@@ -117,19 +107,17 @@ func (p *bpfProgs) addTracing(id ebpf.ProgramID, funcName string, prog *ebpf.Pro
 		return nil
 	}
 
-	key := fmt.Sprintf("%d:%s", id, funcName)
-	if _, ok := p.tracings[key]; ok {
-		return nil
+	matches, err := kfuncFlags2matches([]string{funcName})
+	if err != nil {
+		return err
 	}
 
 	info, ok := p.infos[id]
 	if !ok {
-		i, err := fetchBPFProgInfo(prog)
+		info, err = fetchBPFProgInfo(prog)
 		if err != nil {
 			return fmt.Errorf("failed to get info for %d: %w", id, err)
 		}
-
-		info = i
 	}
 
 	jitedKsymAddrs, ok := info.JitedKsymAddrs()
@@ -147,9 +135,37 @@ func (p *bpfProgs) addTracing(id ebpf.ProgramID, funcName string, prog *ebpf.Pro
 		return fmt.Errorf("failed to get func infos for %d: %w", id, err)
 	}
 
-	idx, err := getProgFunc(fns, funcName)
-	if err != nil {
-		return fmt.Errorf("failed to get func for %s: %w", funcName, err)
+	funcs := progFuncInfos{info: info, fns: fns, jitedKsymAddrs: jitedKsymAddrs, jitedLens: jitedLens}
+	matched := false
+	for idx, fn := range fns {
+		if _, ok := matchKfunc(fn.Func.Name, fn.Func.Type.(*btf.FuncProto), matches); !ok {
+			continue
+		}
+
+		matched = true
+		if err := p.addFuncInfo(id, prog, flag, &funcs, idx); err != nil {
+			return err
+		}
+	}
+	if !matched {
+		return fmt.Errorf("no func of prog %d matches %s", id, funcName)
+	}
+
+	return nil
+}
+
+type progFuncInfos struct {
+	info           *progInfo
+	fns            btf.FuncOffsets
+	jitedKsymAddrs []uintptr
+	jitedLens      []uint32
+}
+
+func (p *bpfProgs) addFuncInfo(id ebpf.ProgramID, prog *ebpf.Program, flag progFlagImmInfo, funcs *progFuncInfos, idx int) error {
+	fn := funcs.fns[idx].Func
+	key := fmt.Sprintf("%d:%s", id, fn.Name)
+	if _, ok := p.tracings[key]; ok {
+		return nil
 	}
 
 	if idx != 0 && haveTailcallInfiniteLoopIssue() {
@@ -158,7 +174,7 @@ func (p *bpfProgs) addTracing(id ebpf.ProgramID, funcName string, prog *ebpf.Pro
 		// for more details.
 
 		// Only the entry prologue is needed, even for very large programs.
-		jitedInsns, err := readKernel(uint64(jitedKsymAddrs[0]), min(jitedLens[0], 16))
+		jitedInsns, err := readKernel(uint64(funcs.jitedKsymAddrs[0]), min(funcs.jitedLens[0], 16))
 		if err != nil {
 			return fmt.Errorf("failed to read entry prologue for %d: %w", id, err)
 		}
@@ -168,14 +184,14 @@ func (p *bpfProgs) addTracing(id ebpf.ProgramID, funcName string, prog *ebpf.Pro
 
 		insns := jitedInsns
 		if isTailcallReachable(insns) {
-			VerboseLog("Skipped tracing tail_call_reachable subprog %s of prog %s", funcName, fns[0].Func.Name)
+			VerboseLog("Skipped tracing tail_call_reachable subprog %s of prog %s", fn.Name, funcs.fns[0].Func.Name)
 			return nil
 		}
 	}
 
-	params, ret, err := getFuncParams(fns[idx].Func)
+	params, ret, err := getFuncParams(fn)
 	if err != nil {
-		return fmt.Errorf("failed to get func params for %s: %w", funcName, err)
+		return fmt.Errorf("failed to get func params for %s: %w", fn.Name, err)
 	}
 
 	if prev, ok := p.progs[id]; !ok {
@@ -185,17 +201,17 @@ func (p *bpfProgs) addTracing(id ebpf.ProgramID, funcName string, prog *ebpf.Pro
 		}
 
 		p.progs[id] = prog
-		p.infos[id] = info
+		p.infos[id] = funcs.info
 	} else {
 		prog = prev
 	}
 
 	p.tracings[key] = &bpfTracingInfo{
 		prog:     prog,
-		fn:       fns[idx].Func,
-		jitedLen: jitedLens[idx],
-		funcIP:   jitedKsymAddrs[idx],
-		funcName: funcName,
+		fn:       fn,
+		jitedLen: funcs.jitedLens[idx],
+		funcIP:   funcs.jitedKsymAddrs[idx],
+		funcName: fn.Name,
 		disAll:   flag.funcName == "",
 		flag:     flag,
 		params:   params,

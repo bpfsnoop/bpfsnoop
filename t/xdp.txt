@@ -45,6 +45,28 @@ trigger: ping -c 1 -s 64 127.0.0.1
 
 ---
 
+# the same subprog among all the funcs of its prog, by a glob
+name: xdp::subprog_glob
+tag: xdp,retval
+test: -p 'n:crc:*' -m exit --filter-arg '(int)$retval == 42' --limit-events 1
+match: ← retval_probe[bpf]
+prerequisite: ./xdpcrc -d lo
+prerequisite-ready: Attached xdp to lo
+trigger: ping -c 1 -s 64 127.0.0.1
+
+---
+
+# the same subprog, matched by its arg like -k: crc() has no arg v
+name: xdp::subprog_match_arg
+tag: xdp
+test: -p 'n:crc:*:(int *)v' -m exit --limit-events 1
+match: ← retval_probe[bpf]
+prerequisite: ./xdpcrc -d lo
+prerequisite-ready: Attached xdp to lo
+trigger: ping -c 1 -s 64 127.0.0.1
+
+---
+
 # the same subprog seen through the function graph of its prog
 name: xdp::subprog_retval:fgraph
 tag: xdp,retval,fngraph
