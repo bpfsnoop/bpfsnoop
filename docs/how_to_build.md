@@ -131,7 +131,7 @@ and QEMU, make, bash, iproute2, ping, curl, Python 3, and bpftool. Download Go
 dependencies on the host before starting the guest:
 
 ```sh
-CGO_ENABLED=0 go install lmb.io/vimto@latest
+CGO_ENABLED=0 go install github.com/go-vimto/vimto@latest
 go mod download
 make vimto
 ```
