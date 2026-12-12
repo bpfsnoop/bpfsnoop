@@ -347,19 +347,13 @@ func postCheckFuncCall(res *EvalResult, val exprValue, dataOffset, dataSize int6
 		res.Btf = t
 
 	case EvalResultTypeString:
-		t := mybtf.UnderlyingType(val.btf)
-		arr, isArray := t.(*btf.Array)
-		if !isArray {
-			return fmt.Errorf("disallow non-array type %v for %s()", t, fnName)
-		}
-
-		size, _ := btf.Sizeof(arr.Type)
-		if size != 1 {
-			return fmt.Errorf("disallow non-1-byte-size type %v for %s()", arr.Type, fnName)
+		arr, err := strArray(val.btf)
+		if err != nil {
+			return err
 		}
 
 		res.Size = int(arr.Nelems)
-		res.Btf = t
+		res.Btf = arr
 
 	case EvalResultTypePkt, EvalResultTypeAddr, EvalResultTypePort:
 		t := mybtf.UnderlyingType(val.btf)

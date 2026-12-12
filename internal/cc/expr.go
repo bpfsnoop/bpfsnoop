@@ -40,6 +40,7 @@ type CompileExprOptions struct {
 	ReservedStack int
 	UsedRegisters []asm.Register
 	Maps          map[BPFMapID]BPFMap
+	StrLiterals   map[string]uint32 // Decoded literal to BPF table index.
 
 	MemoryReadMode MemoryReadMode
 	MemoryReadFlag MemoryReadFlag
