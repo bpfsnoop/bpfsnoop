@@ -86,3 +86,33 @@ func TestAnalyzeOutputHelper(t *testing.T) {
 	_, err = AnalyzeOutputExpr("hex()")
 	test.AssertErrorPrefix(t, err, "invalid function call hex()")
 }
+
+func TestAnalyzeStrLiteralsOutsideComparisons(t *testing.T) {
+	a, err := AnalyzeOutputExpr(`"hello"`)
+	test.AssertNoErr(t, err)
+	test.AssertEqualSlice(t, a.StrLiterals, []string{"hello"})
+
+	a, err = AnalyzeFilterExpr(`flag ? "first" : "second"`)
+	test.AssertNoErr(t, err)
+	test.AssertEqualSlice(t, a.StrLiterals, []string{"first", "second"})
+	test.AssertEqualSlice(t, a.Vars, []string{"flag"})
+}
+
+func TestAnalyzeStrLiterals(t *testing.T) {
+	a, err := AnalyzeFilterExpr(`str(dev->name) == "lo" && ("a\n" "b") != (str(p)) && str(p) == "lo"`)
+	test.AssertNoErr(t, err)
+	test.AssertEqualSlice(t, a.StrLiterals, []string{"lo", "a\nb", "lo"})
+	test.AssertEqualSlice(t, a.Vars, []string{"dev", "p"})
+
+	a, err = AnalyzeOutputExpr(`str(map_lookup("counts", key)->name) == ""`)
+	test.AssertNoErr(t, err)
+	test.AssertEqualSlice(t, a.StrLiterals, []string{""})
+	test.AssertEqualSlice(t, a.Maps, []BPFMapID{{Name: "counts"}})
+
+	const expr = `str(p) == "$retval"`
+	a, err = AnalyzeFilterExpr(expr)
+	test.AssertNoErr(t, err)
+	test.AssertEqualSlice(t, a.StrLiterals, []string{RetvalName})
+	_, err = AnalyzeFilterExpr(`str(p) == "a\x00b"`)
+	test.AssertErrorPrefix(t, err, "string literal contains NUL")
+}

@@ -30,6 +30,7 @@ type ExprAnalysis struct {
 	CompilerExpr string
 	Vars         []string
 	Maps         []BPFMapID
+	StrLiterals  []string // Decoded string literals in expression order, excluding map names.
 	RetvalCast   string
 	retvalExpr   *c2go.Expr
 }
@@ -76,6 +77,15 @@ func analyzeExpr(expr string, allowOutputHelper bool) (ExprAnalysis, error) {
 			return
 		}
 		stack = append(stack, v)
+
+		if v.Op == c2go.String && !seen[v] {
+			lit, err := decodeStrLiteral(v)
+			if err != nil {
+				analysisErr = errors.Join(analysisErr, err)
+			} else {
+				analysis.StrLiterals = append(analysis.StrLiterals, lit)
+			}
+		}
 
 		if v.Op == c2go.Call {
 			switch {
