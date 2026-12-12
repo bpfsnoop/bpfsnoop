@@ -5,6 +5,7 @@ package cc
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -21,8 +22,18 @@ const (
 	retvalCompilerName = "____retval____"
 )
 
+var retvalToken = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|\$retval`)
+
 func rewriteRetval(expr string) string {
-	return strings.ReplaceAll(expr, RetvalName, retvalCompilerName)
+	if !strings.Contains(expr, RetvalName) {
+		return expr
+	}
+	return retvalToken.ReplaceAllStringFunc(expr, func(token string) string {
+		if token == RetvalName {
+			return retvalCompilerName
+		}
+		return token
+	})
 }
 
 func validRetvalCast(typ *c2go.Type) bool {
@@ -115,6 +126,9 @@ func prepareCompileOptions(opts CompileExprOptions, allowOutputHelper bool) (Com
 	analysis, err := analyzeExpr(opts.Expr, allowOutputHelper)
 	if err != nil {
 		return opts, err
+	}
+	if analysis.CompilerExpr == opts.Expr {
+		return opts, nil
 	}
 	opts.Expr = analysis.CompilerExpr
 	if opts.RetvalType == nil {
