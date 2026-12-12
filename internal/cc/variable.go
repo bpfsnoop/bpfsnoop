@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bpfsnoop/bpfsnoop/internal/slicex"
 	c2go "rsc.io/c2go/cc"
 )
 
@@ -45,141 +46,172 @@ func AnalyzeFilterExpr(expr string) (ExprAnalysis, error) {
 	return analyzeExpr(expr, false)
 }
 
+type exprAnalyzer struct {
+	result            ExprAnalysis
+	root              *c2go.Expr
+	allowOutputHelper bool
+	varsRoot          *c2go.Expr
+	excluded          map[*c2go.Expr]bool // Callees and map identifiers.
+	parents           []*c2go.Expr
+	uncastRetval      bool
+	err               error
+}
+
 func analyzeExpr(expr string, allowOutputHelper bool) (ExprAnalysis, error) {
-	newExpr := rewriteRetval(expr)
-	hasRetval := newExpr != expr
+	a := exprAnalyzer{allowOutputHelper: allowOutputHelper}
+	a.result.CompilerExpr = rewriteRetval(expr)
 
-	var analysis ExprAnalysis
-	analysis.CompilerExpr = newExpr
-
-	e, err := c2go.ParseExpr(newExpr)
+	root, err := c2go.ParseExpr(a.result.CompilerExpr)
 	if err != nil {
-		return analysis, fmt.Errorf("failed to parse expression: %w", err)
+		return a.result, fmt.Errorf("failed to parse expression: %w", err)
 	}
 
-	// A top-level helper call's name is not a variable.
-	varsExpr := e
-	if e.Op == c2go.Call && len(e.List) != 0 && (e.Left.Op != c2go.Name || !isBuiltinFunc(e.Left.Text)) {
-		varsExpr = e.List[0]
+	if err := a.inspect(root); err != nil {
+		return a.result, err
 	}
 
-	var (
-		stack       []*c2go.Expr
-		uses        int
-		castUses    int
-		analysisErr error
-		seen        = make(map[*c2go.Expr]bool)
-	)
+	if a.result.CompilerExpr != expr && (a.result.retvalExpr == nil || a.uncastRetval) {
+		return a.result, fmt.Errorf("%s requires an explicit concrete cast", RetvalName)
+	}
 
-	c2go.Walk(e, func(node c2go.Syntax) {
-		v, ok := node.(*c2go.Expr)
-		if !ok {
-			return
+	a.collectVars()
+	return a.result, nil
+}
+
+func (a *exprAnalyzer) inspect(root *c2go.Expr) error {
+	a.root, a.varsRoot = root, root
+	a.excluded = make(map[*c2go.Expr]bool)
+	c2go.Walk(root, a.enter, a.leave)
+	if a.err != nil {
+		return a.err
+	}
+
+	maps := a.result.Maps
+	slices.SortFunc(maps, func(a, b BPFMapID) int { return strings.Compare(a.String(), b.String()) })
+	a.result.Maps = slices.Compact(maps)
+	return nil
+}
+
+func (a *exprAnalyzer) enter(node c2go.Syntax) {
+	e, ok := node.(*c2go.Expr)
+	if !ok {
+		return
+	}
+
+	var err error
+	switch e.Op {
+	case c2go.Call:
+		err = a.inspectCall(e)
+	case c2go.String:
+		if !a.excluded[e] {
+			err = a.collectLiteral(e)
 		}
-		stack = append(stack, v)
+	case c2go.Name:
+		if e.Text == retvalCompilerName {
+			err = a.inspectRetval(e)
+		}
+	}
+	if err != nil {
+		a.err = errors.Join(a.err, err)
+	}
+	a.parents = append(a.parents, e)
+}
 
-		if v.Op == c2go.String && !seen[v] {
-			lit, err := decodeStrLiteral(v)
-			if err != nil {
-				analysisErr = errors.Join(analysisErr, err)
-			} else {
-				analysis.StrLiterals = append(analysis.StrLiterals, lit)
-			}
+func (a *exprAnalyzer) leave(node c2go.Syntax) {
+	if _, ok := node.(*c2go.Expr); ok {
+		a.parents = a.parents[:len(a.parents)-1]
+	}
+}
+
+func (a *exprAnalyzer) inspectCall(e *c2go.Expr) error {
+	if e.Left.Op != c2go.Name {
+		return errors.New("function call must have a constant name")
+	}
+
+	name := e.Left.Text
+	if !isBuiltinFunc(name) {
+		if !a.allowOutputHelper || e != a.root {
+			return fmt.Errorf("invalid function call %s()", name)
 		}
 
-		if v.Op == c2go.Call {
-			switch {
-			case v.Left.Op != c2go.Name:
-				analysisErr = errors.Join(analysisErr, fmt.Errorf("function call must have a constant name"))
-			case isBuiltinFunc(v.Left.Text):
-			case allowOutputHelper && v == e:
-				_, err := compileFuncCall(v)
-				analysisErr = errors.Join(analysisErr, err)
-			default:
-				analysisErr = errors.Join(analysisErr, fmt.Errorf("invalid function call %s()", v.Left.Text))
-			}
+		call, err := compileFuncCall(e)
+		if err != nil {
+			return err
 		}
 
-		if v.Op == c2go.Call && v.Left.Op == c2go.Name && isMapFunc(v.Left.Text) {
-			mapID, err := expr2mapID(v)
-			if err != nil {
-				analysisErr = errors.Join(analysisErr, err)
-			} else {
-				analysis.Maps = append(analysis.Maps, mapID)
-				seen[v.List[0]] = true
-			}
+		// Only the first argument of an output helper supplies variables.
+		a.varsRoot = call.expr
+		return nil
+	}
+
+	a.excluded[e.Left] = true
+	if isMapFunc(name) {
+		id, err := expr2mapID(e)
+		if err != nil {
+			return err
 		}
 
-		if v.Op != c2go.Name || v.Text != retvalCompilerName {
-			return
-		}
-		uses++
+		a.result.Maps = append(a.result.Maps, id)
+		a.excluded[e.List[0]] = true
+	}
+	return nil
+}
 
-		for i := len(stack) - 2; i >= 0; i-- {
-			parent := stack[i]
-			if parent.Op == c2go.Paren {
-				continue
-			}
-			if parent.Op != c2go.Cast || !enclosesThroughParens(parent.Left, v) {
-				break
-			}
-			if !validRetvalCast(parent.Type) {
-				analysisErr = errors.Join(analysisErr, fmt.Errorf("%s has invalid non-scalar cast %q", RetvalName, parent.Type.String()))
-				break
-			}
-			castUses++
-			cast := parent.Type.String()
-			if analysis.retvalExpr == nil {
-				analysis.retvalExpr = parent
-				analysis.RetvalCast = cast
-			} else if analysis.RetvalCast != cast {
-				analysisErr = errors.Join(analysisErr, fmt.Errorf("%s has conflicting casts %q and %q", RetvalName, analysis.RetvalCast, cast))
-			}
+func (a *exprAnalyzer) collectLiteral(e *c2go.Expr) error {
+	lit, err := decodeStrLiteral(e)
+	if err != nil {
+		return err
+	}
+
+	a.result.StrLiterals = append(a.result.StrLiterals, lit)
+	return nil
+}
+
+func (a *exprAnalyzer) inspectRetval(e *c2go.Expr) error {
+	for _, parent := range slices.Backward(a.parents) {
+		if parent.Op == c2go.Paren {
+			continue
+		}
+
+		if parent.Op != c2go.Cast || !enclosesThroughParens(parent.Left, e) {
 			break
 		}
-	}, func(node c2go.Syntax) {
-		if _, ok := node.(*c2go.Expr); ok {
-			stack = stack[:len(stack)-1]
+
+		cast := parent.Type.String()
+		if !validRetvalCast(parent.Type) {
+			return fmt.Errorf("%s has invalid non-scalar cast %q", RetvalName, cast)
 		}
-	})
 
-	if analysisErr != nil {
-		return analysis, analysisErr
-	}
-
-	slices.SortFunc(analysis.Maps, func(a, b BPFMapID) int { return strings.Compare(a.String(), b.String()) })
-	analysis.Maps = slices.Compact(analysis.Maps)
-
-	if hasRetval {
-		if analysis.retvalExpr == nil || castUses != uses {
-			return analysis, fmt.Errorf("%s requires an explicit concrete cast", RetvalName)
+		if a.result.retvalExpr == nil {
+			a.result.retvalExpr = parent
+			a.result.RetvalCast = cast
+		} else if a.result.RetvalCast != cast {
+			return fmt.Errorf("%s has conflicting casts %q and %q", RetvalName, a.result.RetvalCast, cast)
 		}
+		return nil
 	}
+	a.uncastRetval = true
+	return nil
+}
 
+func (a *exprAnalyzer) collectVars() {
 	var names []string
-	callees := make(map[*c2go.Expr]bool)
-	c2go.Walk(varsExpr, func(node c2go.Syntax) {
-		if v, ok := node.(*c2go.Expr); ok && v.Op == c2go.Call && v.Left.Op == c2go.Name && isBuiltinFunc(v.Left.Text) {
-			callees[v.Left] = true
+	c2go.Walk(a.varsRoot, func(node c2go.Syntax) {
+		e, ok := node.(*c2go.Expr)
+		if !ok || e.Op != c2go.Name || a.excluded[e] {
+			return
 		}
 
-		if v, ok := node.(*c2go.Expr); ok && v.Op == c2go.Name {
-			if callees[v] || seen[v] {
-				return
-			}
+		name := e.Text
+		if name == retvalCompilerName {
+			name = RetvalName
+		}
 
-			name := v.Text
-			if name == retvalCompilerName {
-				name = RetvalName
-			}
-			if !isBuiltinVar(name) {
-				names = append(names, name)
-			}
+		if !isBuiltinVar(name) {
+			names = append(names, name)
 		}
 	}, func(c2go.Syntax) {})
-	slices.Sort(names)
-	analysis.Vars = slices.Compact(names)
-	return analysis, nil
+	a.result.Vars = slicex.SortCompact(names)
 }
 
 func ExtractVarNames(expr string) ([]string, error) {

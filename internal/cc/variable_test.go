@@ -116,3 +116,19 @@ func TestAnalyzeStrLiterals(t *testing.T) {
 	_, err = AnalyzeFilterExpr(`str(p) == "a\x00b"`)
 	test.AssertErrorPrefix(t, err, "string literal contains NUL")
 }
+
+func TestAnalyzeExprMixedOperands(t *testing.T) {
+	a, err := AnalyzeFilterExpr(`str(map_lookup("counts", str)->name) == "counts" && (int)($retval) > str`)
+	test.AssertNoErr(t, err)
+	test.AssertEqualSlice(t, a.Vars, []string{RetvalName, "str"})
+	test.AssertEqualSlice(t, a.Maps, []BPFMapID{{Name: "counts"}})
+	test.AssertEqualSlice(t, a.StrLiterals, []string{"counts"})
+	if a.RetvalCast != "int" {
+		t.Fatalf("got retval cast %q, want int", a.RetvalCast)
+	}
+}
+
+func TestAnalyzeExprMultipleErrors(t *testing.T) {
+	_, err := AnalyzeFilterExpr(`unknown(p) == "a\x00b"`)
+	test.AssertErrorPrefix(t, err, "invalid function call unknown()\nstring literal contains NUL")
+}
