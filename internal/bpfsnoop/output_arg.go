@@ -39,9 +39,11 @@ type funcArgumentOutput struct {
 	size         int
 	trueDataSize int
 
-	vars   []string
-	maps   map[cc.BPFMapID]cc.BPFMap
-	mapIDs []cc.BPFMapID
+	vars      []string
+	maps      map[cc.BPFMapID]cc.BPFMap
+	mapIDs    []cc.BPFMapID
+	litStrs   []string
+	litStrIDs strLiteralIndex
 
 	isNumPtr bool
 	isStr    bool
@@ -80,6 +82,7 @@ func prepareArgOutput(expr string) (funcArgumentOutput, error) {
 
 	arg.vars = analysis.Vars
 	arg.mapIDs = analysis.Maps
+	arg.litStrs = analysis.StrLiterals
 	if len(arg.vars) == 0 && len(analysis.Maps) == 0 {
 		return arg, fmt.Errorf("'%s' has no var names", arg.expr)
 	}
@@ -273,6 +276,7 @@ func (arg *funcArgumentOutput) compile(params []btf.FuncParam, ret btf.Type, krn
 		ReservedStack: argOutputStackOff,
 		UsedRegisters: []asm.Register{outputArgRegBuff, outputArgRegArgs},
 		Maps:          arg.maps,
+		StrLiterals:   arg.litStrIDs,
 
 		MemoryReadMode: mode,
 		MemoryReadFlag: cc.MemoryReadFlag(flags),

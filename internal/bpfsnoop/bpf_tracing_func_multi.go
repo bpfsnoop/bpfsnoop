@@ -171,6 +171,8 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 		return fmt.Errorf("failed to load kmulti bpf spec: %w", err)
 	}
 
+	updateStrLiteralMaps(spec, reusedMaps)
+
 	if err := updateMapsSpec(spec); err != nil {
 		return fmt.Errorf("failed to update maps spec for kmulti: %w", err)
 	}
