@@ -32,7 +32,7 @@ func TestAnalyzeRetvalExpr(t *testing.T) {
 		ordinary bool
 	}{
 		{name: "ordinary", expr: "retval > count", vars: []string{"count", "retval"}, ordinary: true},
-		{name: "string literal", expr: `"$retval"`, wantErr: "requires an explicit concrete cast"},
+		{name: "string literal", expr: `"$retval"`, ordinary: true},
 		{name: "signed", expr: "(int)$retval < 0", vars: []string{RetvalName}, cast: "int"},
 		{name: "unsigned", expr: "(unsigned int)$retval != 0", vars: []string{RetvalName}, cast: "uint"},
 		{name: "pointer", expr: "(void *)$retval != NULL", vars: []string{RetvalName}, cast: "void*"},
@@ -81,9 +81,9 @@ func TestAnalyzeRetvalExpr(t *testing.T) {
 }
 
 func TestRewriteRetval(t *testing.T) {
-	expr := `"$retval"`
+	expr := `str((char *)$retval) == "$retval"`
 	got := rewriteRetval(expr)
-	want := `"____retval____"`
+	want := `str((char *)____retval____) == "$retval"`
 	if got != want {
 		t.Fatalf("rewrite = %q, want %q", got, want)
 	}
@@ -302,4 +302,15 @@ func TestCompileRetvalExpr(t *testing.T) {
 			t.Fatalf("got error %v, want type mismatch", err)
 		}
 	})
+}
+
+func TestPrepareCompileOptionsQuotedRetval(t *testing.T) {
+	const expr = `str(p) == "$retval"`
+	opts, err := prepareCompileOptions(CompileExprOptions{Expr: expr}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Expr != expr {
+		t.Fatalf("got %q, want %q", opts.Expr, expr)
+	}
 }
