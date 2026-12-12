@@ -90,12 +90,18 @@ func bootTracing(ctx context.Context, flags *Flags, config BootConfig, events *e
 		return fmt.Errorf("failed to parse BPF program info: %w", err)
 	}
 
-	var bpfMapIDs []cc.BPFMapID
+	var (
+		bpfMapIDs []cc.BPFMapID
+		litStrIDs = make(strLiteralIndex)
+	)
+
 	for _, arg := range argFilter.args {
 		bpfMapIDs = append(bpfMapIDs, arg.mapIDs...)
+		litStrIDs.add(arg.litStrs)
 	}
 	for _, arg := range argOutput.args {
 		bpfMapIDs = append(bpfMapIDs, arg.mapIDs...)
+		litStrIDs.add(arg.litStrs)
 	}
 
 	bpfMaps, err := openBPFMaps(bpfMapIDs)
@@ -106,9 +112,11 @@ func bootTracing(ctx context.Context, flags *Flags, config BootConfig, events *e
 
 	for i := range argFilter.args {
 		argFilter.args[i].maps = bpfMaps.maps
+		argFilter.args[i].litStrIDs = litStrIDs
 	}
 	for i := range argOutput.args {
 		argOutput.args[i].maps = bpfMaps.maps
+		argOutput.args[i].litStrIDs = litStrIDs
 	}
 
 	var lbrPerfEvents *LbrPerfEvent
@@ -261,6 +269,10 @@ func bootTracing(ctx context.Context, flags *Flags, config BootConfig, events *e
 	TrimSpec(bpfSpec)
 	reusedMaps := PrepareBPFMaps(bpfSpec, events)
 	defer CloseBPFMaps(reusedMaps)
+
+	if err := litStrIDs.prepareMaps(bpfSpec, reusedMaps); err != nil {
+		return fmt.Errorf("failed to prepare string literal maps: %w", err)
+	}
 
 	if !config.isEventStream {
 		LogIf(len(kfuncs) > 20, "bpfsnoop is tracing %d kernel functions/tracepoints, this may take a while", len(kfuncs))

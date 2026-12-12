@@ -26,11 +26,13 @@ type argumentFilter struct {
 }
 
 type funcArgument struct {
-	expr   string
-	vars   []string
-	retval bool
-	mapIDs []cc.BPFMapID
-	maps   map[cc.BPFMapID]cc.BPFMap
+	expr      string
+	vars      []string
+	retval    bool
+	mapIDs    []cc.BPFMapID
+	litStrs   []string
+	litStrIDs strLiteralIndex
+	maps      map[cc.BPFMapID]cc.BPFMap
 }
 
 func getTypeDescFrom(s string) (string, error) {
@@ -61,6 +63,7 @@ func prepareFuncArgument(expr string) (funcArgument, error) {
 	}
 	arg.vars = analysis.Vars
 	arg.mapIDs = analysis.Maps
+	arg.litStrs = analysis.StrLiterals
 	if len(arg.vars) == 0 && len(analysis.Maps) == 0 {
 		return arg, fmt.Errorf("'%s' has no var names", expr)
 	}
@@ -125,13 +128,14 @@ func (arg *funcArgument) inject(prog *ebpf.ProgramSpec, krnl, spec *btf.Spec, pa
 	}
 
 	insns, err := cc.CompileFilterExpr(cc.CompileExprOptions{
-		Expr:       arg.expr,
-		Params:     params,
-		RetvalType: ret,
-		Spec:       spec,
-		Kernel:     krnl,
-		LabelExit:  "__label_cc_exit",
-		Maps:       arg.maps,
+		Expr:        arg.expr,
+		Params:      params,
+		RetvalType:  ret,
+		Spec:        spec,
+		Kernel:      krnl,
+		LabelExit:   "__label_cc_exit",
+		Maps:        arg.maps,
+		StrLiterals: arg.litStrIDs,
 
 		MemoryReadMode: mode,
 	})

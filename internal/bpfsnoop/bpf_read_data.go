@@ -70,6 +70,9 @@ func readKernelData(expr string, helpers *Helpers) (kernelReadOutput, error) {
 	if err != nil {
 		return kernelReadOutput{}, fmt.Errorf("failed to analyze the expr: %w", err)
 	}
+	if len(analysis.StrLiterals) != 0 {
+		return kernelReadOutput{}, errors.New("--read does not support string literal comparisons")
+	}
 
 	bpfMaps, err := openBPFMaps(analysis.Maps)
 	if err != nil {
