@@ -1,5 +1,6 @@
 // Copyright 2026 Leon Hwang.
 // SPDX-License-Identifier: Apache-2.0
+
 package cc
 
 import (
@@ -8,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Asphaltt/mybtf"
+	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/btf"
 	c2go "rsc.io/c2go/cc"
 )
 
@@ -32,4 +36,49 @@ func decodeStrLiteral(e *c2go.Expr) (string, error) {
 		lit.WriteString(s)
 	}
 	return lit.String(), nil
+}
+
+func isStrCall(e *c2go.Expr) bool {
+	return e.Op == c2go.Call && e.Left.Op == c2go.Name && e.Left.Text == strFn
+}
+
+func (c *compiler) evaluateStrComparison(call, literal *c2go.Expr, isEq bool) (exprValue, error) {
+	if !isStrCall(call) {
+		return exprValue{}, fmt.Errorf("string literal comparison requires str()")
+	}
+
+	lit, err := decodeStrLiteral(literal)
+	if err != nil {
+		return exprValue{}, err
+	}
+
+	idx, ok := c.strLiterals[lit]
+	if !ok {
+		return exprValue{}, fmt.Errorf("missing index for string literal %q", lit)
+	}
+
+	src, err := c.evaluateStrCall(call)
+	if err != nil {
+		return exprValue{}, err
+	}
+	size := mybtf.UnderlyingType(src.btf).(*btf.Array).Nelems
+	if size > StrLitSize {
+		return exprValue{}, fmt.Errorf("size %d in str() is larger than limit %d", size, StrLitSize)
+	}
+
+	c.emitStrCmp(src.reg, size, idx, isEq)
+	return newMaterialized(src.reg, &btf.Int{Name: "bool", Size: 1, Encoding: btf.Bool}), nil
+}
+
+// bpfsnoop_str_cmp(src, size, idx, is_eq) returns the comparison result
+// or false on a read error, including for inequality.
+func (c *compiler) emitStrCmp(reg asm.Register, size, idx uint32, isEq bool) {
+	c.pushUsedCallerSavedRegs(reg)
+	c.emit(asm.Mov.Reg(asm.R1, reg),
+		asm.Mov.Imm(asm.R2, int32(size)),
+		asm.Mov.Imm(asm.R3, int32(idx)),
+		asm.Mov.Imm(asm.R4, int32(bool2int(isEq))),
+		asm.Call.Label("bpfsnoop_str_cmp"),
+		asm.Mov.Reg(reg, asm.R0))
+	c.popUsedCallerSavedRegs(reg)
 }
