@@ -84,11 +84,8 @@ func (c *compiler) evaluate(expr *cc.Expr) (exprValue, error) {
 		return c.evaluateTwid(expr)
 
 	// === Comparison ===
-	case cc.EqEq:
-		return c.evaluateEqEq(expr)
-
-	case cc.NotEq:
-		return c.evaluateNotEq(expr)
+	case cc.EqEq, cc.NotEq:
+		return c.evaluateEquality(expr)
 
 	case cc.Lt:
 		return c.evaluateLt(expr)
@@ -1209,6 +1206,31 @@ func (c *compiler) evaluateTwid(expr *cc.Expr) (exprValue, error) {
 
 	c.emit(asm.Xor.Imm(val.reg, -1))
 	return newMaterialized(val.reg, val.btf), nil
+}
+
+func unparen(e *cc.Expr) *cc.Expr {
+	for e.Op == cc.Paren {
+		e = e.Left
+	}
+	return e
+}
+
+func (c *compiler) evaluateEquality(expr *cc.Expr) (exprValue, error) {
+	left, right := unparen(expr.Left), unparen(expr.Right)
+	if left.Op == cc.String {
+		left, right = right, left
+	}
+	if right.Op == cc.String {
+		return c.evaluateStrComparison(left, right, expr.Op == cc.EqEq)
+	}
+	if isStrCall(left) || isStrCall(right) {
+		return exprValue{}, fmt.Errorf("str() can only be compared with a string literal")
+	}
+
+	if expr.Op == cc.EqEq {
+		return c.evaluateEqEq(expr)
+	}
+	return c.evaluateNotEq(expr)
 }
 
 // evaluateEqEq handles equality comparison.

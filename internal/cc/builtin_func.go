@@ -6,6 +6,7 @@ package cc
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 
 	"github.com/Asphaltt/mybtf"
 	"github.com/cilium/ebpf/asm"
@@ -144,6 +145,9 @@ func (c *compiler) evaluateStrCall(expr *cc.Expr) (exprValue, error) {
 		if err != nil {
 			return exprValue{}, fmt.Errorf("%s() second argument must be a number: %w", strFn, err)
 		}
+		if size > math.MaxUint32 {
+			return exprValue{}, fmt.Errorf("str() size exceeds uint32")
+		}
 		if size <= 0 {
 			return exprValue{}, fmt.Errorf("%s() size must be greater than 0", strFn)
 		}
@@ -165,6 +169,8 @@ func (c *compiler) evaluateStrCall(expr *cc.Expr) (exprValue, error) {
 		typ = btfx.NewCharArray(uint32(size))
 	case *btf.Array:
 		typ = val.btf
+		// Materialize the array address without narrowing it to the array width.
+		val.btf = &btf.Pointer{Target: t.Type}
 		if size != 0 {
 			typ = btfx.NewCharArray(uint32(size))
 		}

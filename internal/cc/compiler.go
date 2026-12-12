@@ -41,6 +41,7 @@ type compiler struct {
 
 	maps           map[BPFMapID]BPFMap
 	mapLookupLabel int
+	strLiterals    map[string]uint32
 
 	rdonlyCastTypeID btf.TypeID
 }
@@ -60,6 +61,7 @@ func newCompiler(opts CompileExprOptions) (*compiler, error) {
 		reservedStack: opts.ReservedStack,
 		memMode:       opts.MemoryReadMode,
 		maps:          opts.Maps,
+		strLiterals:   opts.StrLiterals,
 	}
 
 	c.vars = make([]string, len(opts.Params))
