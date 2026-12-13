@@ -5,6 +5,7 @@ package bpfsnoop
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Asphaltt/mybtf"
 	"github.com/cilium/ebpf"
@@ -112,9 +113,59 @@ func (p *bpfProgs) canTrace(prog *ebpf.Program, id ebpf.ProgramID) bool {
 	return canTrace
 }
 
+// isProgFuncMatch reports whether funcName, of -p PROG:<func>, is matched the
+// way -k matches kernel functions: a glob, maybe followed by an arg and its
+// type, e.g. '*:skb' or 'check_*:(struct path *)path'.
+func isProgFuncMatch(funcName string) bool {
+	return strings.ContainsAny(funcName, "*?[{:")
+}
+
+// addTracingMatch adds the funcs of prog that funcName matches, see
+// isProgFuncMatch(), e.g. '*' for all of them: the entry func and its subprogs.
+func (p *bpfProgs) addTracingMatch(id ebpf.ProgramID, funcName string, prog *ebpf.Program, flag progFlagImmInfo) error {
+	matches, err := kfuncFlags2matches([]string{funcName})
+	if err != nil {
+		return err
+	}
+
+	info, ok := p.infos[id]
+	if !ok {
+		info, err = fetchBPFProgInfo(prog)
+		if err != nil {
+			return fmt.Errorf("failed to get info for %d: %w", id, err)
+		}
+	}
+
+	fns, err := info.FuncInfos()
+	if err != nil {
+		return fmt.Errorf("failed to get func infos for %d: %w", id, err)
+	}
+
+	matched := false
+	for _, fn := range fns {
+		if _, ok := matchKfunc(fn.Func.Name, fn.Func.Type.(*btf.FuncProto), matches); !ok {
+			continue
+		}
+
+		matched = true
+		if err := p.addTracing(id, fn.Func.Name, prog, flag); err != nil {
+			return err
+		}
+	}
+	if !matched {
+		return fmt.Errorf("no func of prog %d matches %s", id, funcName)
+	}
+
+	return nil
+}
+
 func (p *bpfProgs) addTracing(id ebpf.ProgramID, funcName string, prog *ebpf.Program, flag progFlagImmInfo) error {
 	if !p.canTrace(prog, id) && !p.disasm {
 		return nil
+	}
+
+	if isProgFuncMatch(funcName) {
+		return p.addTracingMatch(id, funcName, prog, flag)
 	}
 
 	key := fmt.Sprintf("%d:%s", id, funcName)

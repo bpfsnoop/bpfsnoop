@@ -98,6 +98,8 @@ func ShowFuncProto(f *Flags) {
 		assert.NoErr(err, "Failed to parse bpf prog flags: %v")
 
 		progs, err := NewBPFProgs(pflags, true, true)
+		assert.NoErr(err, "Failed to prepare bpf progs: %v")
+
 		if len(progs.tracings) != 0 {
 			fmt.Fprint(&sb, "BPF functions:")
 			color.New(color.FgGreen).Fprintf(&sb, " (total %d)\n", len(progs.tracings))
