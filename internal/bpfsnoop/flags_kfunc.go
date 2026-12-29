@@ -21,6 +21,7 @@ func parseKfuncFlag(k string) (KfuncFlag, error) {
 	var kf KfuncFlag
 
 	for strings.HasPrefix(k, "(") {
+		prev := k
 		if strings.HasPrefix(k, "(i)") {
 			kf.insn = true
 			k = k[3:]
@@ -52,6 +53,9 @@ func parseKfuncFlag(k string) (KfuncFlag, error) {
 		if strings.HasPrefix(strings.ToLower(k), "(skb)") {
 			skbMode = true
 			k = k[5:]
+		}
+		if k == prev {
+			return kf, fmt.Errorf("unknown kfunc prefix in %q", k)
 		}
 	}
 	if skbMode {
