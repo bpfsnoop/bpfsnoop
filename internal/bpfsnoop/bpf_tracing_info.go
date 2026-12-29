@@ -68,7 +68,7 @@ func getFuncParams(fn *btf.Func) ([]FuncParamFlags, FuncParamFlags, error) {
 	return params, ret, nil
 }
 
-func (p *bpfProgs) canTrace(prog *ebpf.Program, id ebpf.ProgramID) bool {
+func (p *bpfProgs) canTrace(prog *ebpf.Program, id ebpf.ProgramID, pinfo *progInfo) bool {
 	if prog.Type() != ebpf.Tracing {
 		return true
 	}
@@ -85,7 +85,7 @@ func (p *bpfProgs) canTrace(prog *ebpf.Program, id ebpf.ProgramID) bool {
 		// BPF program from attachment to another tracing program. Ask the
 		// verifier, which checks aux->attach_tracing_prog, including after
 		// the original link has been closed.
-		info, err := fetchBPFProgInfo(prog)
+		info, err := p.getProgInfo(prog, id, pinfo)
 		if err != nil {
 			DebugLog("Failed to get tracing program %d info: %v", id, err)
 			return false
@@ -102,22 +102,14 @@ func (p *bpfProgs) canTrace(prog *ebpf.Program, id ebpf.ProgramID) bool {
 	return canTrace
 }
 
-func (p *bpfProgs) addTracing(id ebpf.ProgramID, funcName string, prog *ebpf.Program, flag progFlagImmInfo) error {
-	if !p.canTrace(prog, id) && !p.disasm {
+func (p *bpfProgs) addTracing(id ebpf.ProgramID, funcName string, prog *ebpf.Program, info *progInfo, flag progFlagImmInfo) error {
+	if !p.canTrace(prog, id, info) && !p.disasm {
 		return nil
 	}
 
 	matches, err := kfuncFlags2matches([]string{funcName})
 	if err != nil {
 		return err
-	}
-
-	info, ok := p.infos[id]
-	if !ok {
-		info, err = fetchBPFProgInfo(prog)
-		if err != nil {
-			return fmt.Errorf("failed to get info for %d: %w", id, err)
-		}
 	}
 
 	jitedKsymAddrs, ok := info.JitedKsymAddrs()
@@ -135,7 +127,7 @@ func (p *bpfProgs) addTracing(id ebpf.ProgramID, funcName string, prog *ebpf.Pro
 		return fmt.Errorf("failed to get func infos for %d: %w", id, err)
 	}
 
-	funcs := progFuncInfos{info: info, fns: fns, jitedKsymAddrs: jitedKsymAddrs, jitedLens: jitedLens}
+	funcs := progFuncInfos{fns: fns, jitedKsymAddrs: jitedKsymAddrs, jitedLens: jitedLens}
 	matched := false
 	for idx, fn := range fns {
 		if _, ok := matchKfunc(fn.Func.Name, fn.Func.Type.(*btf.FuncProto), matches); !ok {
@@ -155,7 +147,6 @@ func (p *bpfProgs) addTracing(id ebpf.ProgramID, funcName string, prog *ebpf.Pro
 }
 
 type progFuncInfos struct {
-	info           *progInfo
 	fns            btf.FuncOffsets
 	jitedKsymAddrs []uintptr
 	jitedLens      []uint32
@@ -201,7 +192,6 @@ func (p *bpfProgs) addFuncInfo(id ebpf.ProgramID, prog *ebpf.Program, flag progF
 		}
 
 		p.progs[id] = prog
-		p.infos[id] = funcs.info
 	} else {
 		prog = prev
 	}

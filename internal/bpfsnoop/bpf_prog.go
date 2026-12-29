@@ -94,9 +94,9 @@ func (b *bpfProgs) addProg(prog *ebpf.Program, id ebpf.ProgramID, info *progInfo
 
 func (b *bpfProgs) AddProgs(progs []*ebpf.Program, isBpfsnoop bool) error {
 	for _, prog := range progs {
-		info, err := fetchBPFProgInfo(prog)
+		info, err := b.fetchProgInfo(prog, 0)
 		if err != nil {
-			return fmt.Errorf("failed to get prog info: %w", err)
+			return err
 		}
 
 		id, ok := info.ID()

@@ -88,17 +88,35 @@ type bpfProgInfo struct {
 	isBpfsnoopProg bool
 }
 
-func (b *bpfProgs) newBPFProgInfo(prog *ebpf.Program, id ebpf.ProgramID, pinfo *progInfo) (*bpfProgInfo, error) {
-	if pinfo == nil {
-		var ok bool
-		pinfo, ok = b.infos[id]
-		if !ok {
-			var err error
-			pinfo, err = fetchBPFProgInfo(prog)
-			if err != nil {
-				return nil, fmt.Errorf("failed to get prog info: %w", err)
-			}
+func (b *bpfProgs) getProgInfo(prog *ebpf.Program, id ebpf.ProgramID, pinfo *progInfo) (*progInfo, error) {
+	if pinfo != nil {
+		return pinfo, nil
+	}
+
+	return b.fetchProgInfo(prog, id)
+}
+
+func (b *bpfProgs) fetchProgInfo(prog *ebpf.Program, id ebpf.ProgramID) (*progInfo, error) {
+	// A zero ID means the caller needs the program info to discover its ID.
+	if id != 0 {
+		if info, ok := b.infos[id]; ok {
+			return info, nil
 		}
+	}
+
+	pinfo, err := fetchBPFProgInfo(prog)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get prog info: %w", err)
+	}
+
+	b.infos[pinfo.id] = pinfo
+	return pinfo, nil
+}
+
+func (b *bpfProgs) newBPFProgInfo(prog *ebpf.Program, id ebpf.ProgramID, pinfo *progInfo) (*bpfProgInfo, error) {
+	pinfo, err := b.getProgInfo(prog, id, pinfo)
+	if err != nil {
+		return nil, err
 	}
 
 	funcInfos, err := pinfo.FuncInfos()

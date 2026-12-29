@@ -370,7 +370,7 @@ func (p *FuncGraphParser) add(ip uint64, depth uint) error {
 	g.Root = depth == 0
 
 	if prog, ok := p.progs.funcs[uintptr(ip)]; ok {
-		if !p.progs.canTrace(prog.prog, prog.progID) {
+		if !p.progs.canTrace(prog.prog, prog.progID, nil) {
 			DebugLog("Skip bpf prog %s at %#x, not traceable\n", prog.funcName, ip)
 			p.markUntraceable(ip) // mark as untraceable
 			return nil            // skip if bpf prog is not traceable

@@ -101,20 +101,17 @@ func (p *bpfProgs) prepareProgInfoByID(id ebpf.ProgramID, flag progFlagImmInfo) 
 	}
 	defer prog.Close()
 
-	funcName := flag.funcName
-	if funcName == "" {
-		info, err := fetchBPFProgInfo(prog)
-		if err != nil {
-			return fmt.Errorf("failed to get prog info: %w", err)
-		}
-
-		funcName, err = getProgEntryFuncName(info)
-		if err != nil {
-			return fmt.Errorf("failed to get prog entry func name: %w", err)
-		}
+	info, err := p.fetchProgInfo(prog, id)
+	if err != nil {
+		return err
 	}
 
-	return p.addTracing(id, funcName, prog, flag)
+	funcName, err := getProgFuncName(flag.funcName, info)
+	if err != nil {
+		return fmt.Errorf("failed to get prog func name: %w", err)
+	}
+
+	return p.addTracing(id, funcName, prog, info, flag)
 }
 
 func (p *bpfProgs) prepareProgInfosByIDs(pflags []ProgFlag) error {
@@ -135,9 +132,9 @@ func (p *bpfProgs) prepareProgInfoByPinnedPath(pflag ProgFlag) error {
 	}
 	defer prog.Close()
 
-	info, err := fetchBPFProgInfo(prog)
+	info, err := p.fetchProgInfo(prog, 0)
 	if err != nil {
-		return fmt.Errorf("failed to get prog info of prog %s: %w", pflag.pinned, err)
+		return fmt.Errorf("pinned prog %s: %w", pflag.pinned, err)
 	}
 
 	funcName, err := getProgFuncName(pflag.funcName, info)
@@ -150,27 +147,7 @@ func (p *bpfProgs) prepareProgInfoByPinnedPath(pflag ProgFlag) error {
 		return fmt.Errorf("failed to get prog ID")
 	}
 
-	return p.addTracing(id, funcName, prog, pflag.progFlagImmInfo)
-}
-
-func (p *bpfProgs) addProgByID(id ebpf.ProgramID, pflag ProgFlag) error {
-	prog, err := ebpf.NewProgramFromID(id)
-	if err != nil {
-		return fmt.Errorf("failed to load prog from ID %d: %w", id, err)
-	}
-	defer prog.Close()
-
-	info, err := fetchBPFProgInfo(prog)
-	if err != nil {
-		return fmt.Errorf("failed to get prog info: %w", err)
-	}
-
-	funcName, err := getProgFuncName(pflag.funcName, info)
-	if err != nil {
-		return fmt.Errorf("failed to get prog func name: %w", err)
-	}
-
-	return p.addTracing(id, funcName, prog, pflag.progFlagImmInfo)
+	return p.addTracing(id, funcName, prog, info, pflag.progFlagImmInfo)
 }
 
 func (p *bpfProgs) prepareProgInfoByPid(pflag ProgFlag) error {
@@ -210,7 +187,7 @@ func (p *bpfProgs) prepareProgInfoByPid(pflag ProgFlag) error {
 				return fmt.Errorf("failed to parse progID %s from %s: %w", progID, fdinfoPath, err)
 			}
 
-			err = p.addProgByID(ebpf.ProgramID(id), pflag)
+			err = p.prepareProgInfoByID(ebpf.ProgramID(id), pflag.progFlagImmInfo)
 			if err != nil {
 				return err
 			}
@@ -233,9 +210,9 @@ func (p *bpfProgs) prepareProgInfo(progID ebpf.ProgramID, pflags progFlags) erro
 	}
 	defer prog.Close()
 
-	info, err := fetchBPFProgInfo(prog)
+	info, err := p.fetchProgInfo(prog, progID)
 	if err != nil {
-		return fmt.Errorf("failed to get prog info: %w", err)
+		return err
 	}
 
 	if _, ok := info.BTFID(); !ok {
@@ -249,7 +226,7 @@ func (p *bpfProgs) prepareProgInfo(progID ebpf.ProgramID, pflags progFlags) erro
 	}
 
 	if pflags.all {
-		return p.addTracing(progID, entryFuncName, prog, pflags.flag)
+		return p.addTracing(progID, entryFuncName, prog, info, pflags.flag)
 	}
 
 	tag := info.Tag
@@ -259,7 +236,7 @@ func (p *bpfProgs) prepareProgInfo(progID ebpf.ProgramID, pflags progFlags) erro
 		if funcName == "" {
 			funcName = entryFuncName
 		}
-		if err := p.addTracing(progID, funcName, prog, imm); err != nil {
+		if err := p.addTracing(progID, funcName, prog, info, imm); err != nil {
 			return err
 		}
 	}
@@ -269,7 +246,7 @@ func (p *bpfProgs) prepareProgInfo(progID ebpf.ProgramID, pflags progFlags) erro
 		if funcName == "" {
 			funcName = entryFuncName
 		}
-		if err := p.addTracing(progID, funcName, prog, imm); err != nil {
+		if err := p.addTracing(progID, funcName, prog, info, imm); err != nil {
 			return err
 		}
 	}
@@ -279,7 +256,7 @@ func (p *bpfProgs) prepareProgInfo(progID ebpf.ProgramID, pflags progFlags) erro
 		if funcName == "" {
 			funcName = entryFuncName
 		}
-		if err := p.addTracing(progID, funcName, prog, imm); err != nil {
+		if err := p.addTracing(progID, funcName, prog, info, imm); err != nil {
 			return err
 		}
 	}
