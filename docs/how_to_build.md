@@ -90,7 +90,7 @@ Usage of bpfsnoop:
       --fgraph-include strings      limited functions in function call graph, empty means all functions, rules are same as -k
       --fgraph-max-depth uint       maximum depth of function call graph, larger means slower to start bpfsnoop, 5 by default (default 5)
       --fgraph-proto                output function prototype in function call graph, like --show-func-proto
-      --filter-arg strings          filter function arguments with a C expression; typed $retval is available in exit modes
+      --filter-arg strings          filter arguments with a C expression (typed $retval in exit modes). str(x, size) truncates to size - 1 bytes before comparison (size includes NUL)
       --filter-pid uint32           filter pid for tracing
       --filter-pkt string           filter skb/xdp argument with a pcap-filter(7) expression; prefix with '(r)' for a packet-typed return value
       --kernel-vmlinux string       specific kernel vmlinux directory to search vmlinux and modules dbgsym files
@@ -100,14 +100,14 @@ Usage of bpfsnoop:
       --limit-events uint           limited number events to output, 0 to output all events
   -m, --mode strings                mode of bpfsnoop, exit and/or entry (default [exit])
   -o, --output string               output file for the result, default is stdout
-      --output-arg stringArray      output a C expression over function arguments; e.g. 'prog->type' or '(int)$retval'
+      --output-arg stringArray      output a C expression such as 'prog->type' or '(int)$retval'. str(x, size) outputs up to size - 1 bytes (size includes NUL)
   -g, --output-fgraph               output function call graph, works with -k,-p
       --output-insns                output function's insns exec path, same as '(i)' in -k, only works with -k
       --output-lbr                  output LBR perf event
       --output-pkt                  output packet tuple; append '(r)' to select a packet-typed return value
       --output-stack                output function call stack
   -p, --prog strings                bpf prog info for bpfsnoop in format PROG[,PROG,..], PROG: PROGID[:<prog function name>], PROGID: <prog ID> or 'i/id:<prog ID>' or 'p/pinned:<pinned file>' or 't/tag:<prog tag>' or 'n/name:<prog full name>' or 'pid:<pid>'; all bpf progs will be traced if '*' is specified
-      --read stringArray            read kernel memory using C expressions
+      --read stringArray            read kernel memory using C expressions. size in str(x, size) includes the terminating NUL
       --show-func-proto             show function prototype of -p,-k,-t
   -C, --show-type-proto pahole -C   show struct/union/enum prototype like pahole -C
       --skip-tunnel                 skip tunnel (vxlan) header when parsing packet, applied for both --filter-pkt and --output-pkt
