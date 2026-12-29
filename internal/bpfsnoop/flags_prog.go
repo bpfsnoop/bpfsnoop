@@ -35,6 +35,7 @@ func parseProgFlag(p string) (ProgFlag, error) {
 	var pf ProgFlag
 
 	for strings.HasPrefix(p, "(") {
+		prev := p
 		if strings.HasPrefix(p, "(g)") {
 			pf.graph = true
 			p = p[3:]
@@ -54,6 +55,9 @@ func parseProgFlag(p string) (ProgFlag, error) {
 		if strings.HasPrefix(p, "(p)") {
 			pf.pkt = true
 			p = p[3:]
+		}
+		if p == prev {
+			return pf, fmt.Errorf("unknown prog prefix in %q", p)
 		}
 	}
 
