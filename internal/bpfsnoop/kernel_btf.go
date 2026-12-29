@@ -5,7 +5,6 @@ package bpfsnoop
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 
@@ -18,29 +17,19 @@ const (
 
 func iterateKernelBtfs(allKmods bool, kmods []string, iter func(*btf.Spec) bool) error {
 	if allKmods {
-		files, err := os.ReadDir(kernelBTFPath)
+		modules, err := btfCache.Modules()
 		if err != nil {
-			return fmt.Errorf("failed to read /sys/kernel/btf: %w", err)
+			return fmt.Errorf("failed to list kernel modules: %w", err)
 		}
-
-		fileNames := make([]string, 0, len(files))
-		for _, file := range files {
-			if file.IsDir() || file.Name() == "vmlinux" {
-				continue // skip directories and vmlinux
-			}
-			fileNames = append(fileNames, file.Name())
-		}
-
-		slices.Sort(fileNames)
 
 		if iter(getKernelBTF()) {
 			return nil
 		}
 
-		for _, file := range fileNames {
-			kmodBtf, err := btfCache.Module(file)
+		for _, module := range modules {
+			kmodBtf, err := btfCache.Module(module)
 			if err != nil {
-				return fmt.Errorf("failed to load kernel module BTF %s: %w", file, err)
+				return fmt.Errorf("failed to load kernel module BTF %s: %w", module, err)
 			}
 
 			if iter(kmodBtf) {

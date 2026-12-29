@@ -24,8 +24,6 @@ import (
 	"github.com/bpfsnoop/bpfsnoop/internal/btfx"
 )
 
-const kernelBTFPath = "/sys/kernel/btf"
-
 const (
 	FindKindFunction   = "function"
 	FindKindTracepoint = "tracepoint"
@@ -388,17 +386,11 @@ func walkKernelBTFs(ctx context.Context, visit func(string, *btf.Spec) error) er
 		return err
 	}
 
-	entries, err := os.ReadDir(kernelBTFPath)
+	// Refresh the module list for each find request.
+	modules, err := btf.NewCache().Modules()
 	if err != nil {
-		return fmt.Errorf("failed to read kernel BTF directory: %w", err)
+		return fmt.Errorf("failed to list kernel modules: %w", err)
 	}
-	modules := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() && entry.Name() != "vmlinux" {
-			modules = append(modules, entry.Name())
-		}
-	}
-	slices.Sort(modules)
 
 	for _, module := range modules {
 		if err := ctx.Err(); err != nil {
