@@ -6,8 +6,6 @@ package bpfsnoop
 import (
 	"fmt"
 	"slices"
-
-	"github.com/cilium/ebpf/btf"
 )
 
 const (
@@ -33,9 +31,7 @@ type kfuncInfoMulti struct {
 }
 
 func (fn *KFunc) supportsTracingMulti() bool {
-	// A union return would invalidate the entire multi link.
-	_, union := btf.UnderlyingType(fn.Func.Type.(*btf.FuncProto).Return).(*btf.Union)
-	return !union && !fn.Ksym.duped && len(fn.Prms) <= MAX_BPF_FUNC_ARGS
+	return !fn.Ksym.duped && len(fn.Prms) <= MAX_BPF_FUNC_ARGS
 }
 
 func (fn *KFunc) canAutoTraceMulti() bool {

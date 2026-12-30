@@ -99,8 +99,12 @@ func checkKfuncTraceable(fn *btf.Func, ksyms *Kallsyms, allowDuped, silent bool)
 		return nil, false
 	}
 
-	if _, isStruct := mybtf.UnderlyingType(funcProto.Return).(*btf.Struct); isStruct {
+	switch mybtf.UnderlyingType(funcProto.Return).(type) {
+	case *btf.Struct:
 		verboseLogIf(!silent, "Skip function %s with struct return type", fn.Name)
+		return nil, false
+	case *btf.Union:
+		verboseLogIf(!silent, "Skip function %s with union return type", fn.Name)
 		return nil, false
 	}
 
