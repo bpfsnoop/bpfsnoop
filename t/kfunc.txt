@@ -31,7 +31,7 @@ trigger: ping -c 1 -s 64 127.0.0.1
 
 ---
 
-# icmp_rcv in kprobe.multi mode
+# icmp_rcv in multi mode
 name: kfuncs::icmp_rcv:kmulti
 tag: kfuncs,pkt,multi
 feature: kprobe.multi
@@ -41,7 +41,7 @@ trigger: ping -c 1 -s 64 127.0.0.1
 
 ---
 
-# icmp_rcv in kprobe.multi exit mode
+# icmp_rcv in multi exit mode
 name: kfuncs::icmp_rcv:kmulti:exit
 feature: kprobe.multi
 tag: kfuncs,pkt,multi
@@ -51,13 +51,43 @@ trigger: ping -c 1 -s 64 127.0.0.1
 
 ---
 
-# icmp_rcv in kprobe.multi both mode
+# icmp_rcv in multi both mode
 name: kfuncs::icmp_rcv:kmulti:both
 feature: kprobe.multi
 tag: kfuncs,pkt,multi
 test: -k '(b)(m)icmp_rcv:(struct sk_buff *)skb' --filter-pkt 'host 127.0.0.1' --output-pkt
 match: Pkt tuple: 127.0.0.1 -> 127.0.0.1 (ICMP)
 trigger: ping -c 1 -s 64 127.0.0.1
+
+---
+
+# Both functions take skb in slot 0, but only ip_rcv requests exit events.
+name: kfuncs::ip_rcv:multi:mixed
+feature: tracing.multi
+tag: kfuncs,pkt,multi
+test: -k '(m)icmp_rcv:(struct sk_buff *)skb' -k '(b)(m)ip_rcv:(struct sk_buff *)skb'
+match: ← ip_rcv
+trigger: ping -c 1 127.0.0.1
+
+---
+
+# A connection to a bound, non-listening port elicits a 20-byte TCP reset.
+name: kfuncs::ip_send_unicast_reply:multi
+feature: tracing.multi
+tag: kfuncs,fnarg,multi
+test: -k '(m)ip_send_unicast_reply:(unsigned int)len' --filter-arg 'len == 20' --output-arg 'len'
+match: (unsigned int)'len'=0x14/20
+trigger: python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); socket.socket().connect_ex(s.getsockname())'
+
+---
+
+# Read slot 12 when VXLAN creates its default forwarding entry.
+name: kfuncs::vxlan_fdb_create:multi
+feature: tracing.multi
+tag: kfuncs,fnarg,multi
+test: -k '(m)vxlan_fdb_create:(struct netlink_ext_ack *)extack' --kfunc-kmods vxlan --output-arg 'extack'
+match: (struct netlink_ext_ack *)'extack'=0x
+trigger: unshare -n ip link add vx0 type vxlan id 100 remote 127.0.0.2 dstport 4789
 
 ---
 

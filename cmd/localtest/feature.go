@@ -16,6 +16,7 @@ const (
 	featLbr           = "lbr"
 	featFsession      = "fsession"
 	featKprobeMulti   = "kprobe.multi"
+	featTracingMulti  = "tracing.multi"
 	featKprobeSession = "kprobe.session"
 	featNestedTracing = "nested-tracing"
 	featUnionArg      = "tracing-union-arg"
@@ -31,6 +32,7 @@ func haveAllFeatures(feats []string) bool {
 		featLbr:           &features.lbr,
 		featFsession:      &features.fsession,
 		featKprobeMulti:   &features.kprobeMulti,
+		featTracingMulti:  &features.tracingMulti,
 		featKprobeSession: &features.kprobeSession,
 		featNestedTracing: &features.nestedTracing,
 		featUnionArg:      &features.tracingUnionArg,
@@ -55,6 +57,7 @@ var features struct {
 	getFuncArgCntHelper int8 // kernel 5.17
 	fsession            int8 // kernel 7.0
 	kprobeMulti         int8 // kernel 5.18
+	tracingMulti        int8 // kernel 7.2
 	kprobeSession       int8 // kernel 6.10
 	nestedTracing       int8 // kernel 6.8
 	endbr               int8
@@ -90,6 +93,7 @@ func detectFeatures() error {
 		"Get arg_cnt":       &features.getFuncArgCntHelper,
 		"fsession":          &features.fsession,
 		"kprobe.multi":      &features.kprobeMulti,
+		"tracing.multi":     &features.tracingMulti,
 		"kprobe.session":    &features.kprobeSession,
 		"Nested tracing":    &features.nestedTracing,
 		"ENDBR insn":        &features.endbr,
