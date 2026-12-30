@@ -27,6 +27,7 @@ var (
 	hasFsession      bool
 	hasGetFuncArgCnt bool
 	hasKprobeMulti   bool
+	hasTracingMulti  bool
 	hasKprobeSession bool
 	hasNestedTracing bool
 	hasStrncmp       bool
@@ -40,10 +41,11 @@ type BPFFeatures struct {
 }
 
 // KernelBPFFeatures combines the BPF-populated feature record with support
-// detected from kernel BTF.
+// detected from kernel BTF and runtime probes.
 type KernelBPFFeatures struct {
 	BPFFeatures
 	HasKprobeMulti   bool
+	HasTracingMulti  bool
 	HasNestedTracing bool
 }
 
@@ -133,6 +135,10 @@ func detectBPFFeatures() (KernelBPFFeatures, error) {
 	}
 	debugLogIf(hasKprobeSession, "kprobe.session is supported")
 
+	hasTracingMulti = probeTracingMulti()
+	features.HasTracingMulti = hasTracingMulti
+	debugLogIf(hasTracingMulti, "tracing.multi is supported")
+
 	hasEndbr, err = haveEndbrInsn(prog)
 	if err != nil {
 		return features, fmt.Errorf("failed to check endbr insn: %w", err)
@@ -176,6 +182,7 @@ func printFeatures() {
 		{"strncmp", hasStrncmp},
 		{"fsession", hasFsession},
 		{"kprobe.multi", features.HasKprobeMulti},
+		{"tracing.multi", features.HasTracingMulti},
 		{"kprobe.session", hasKprobeSession},
 		{"Nested tracing", features.HasNestedTracing},
 		{"ENDBR insn", hasEndbr},
@@ -338,4 +345,16 @@ func probePerCPUData() bool {
 	_ = prog.Close()
 
 	return true
+}
+
+func probeTracingMulti() bool {
+	if !onAmd64 {
+		return false
+	}
+
+	err := features.HaveBPFLinkTracingMulti()
+	if err != nil && !errors.Is(err, ebpf.ErrNotSupported) {
+		DebugLog("Failed to probe tracing.multi: %v", err)
+	}
+	return err == nil
 }
