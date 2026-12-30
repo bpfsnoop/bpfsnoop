@@ -196,7 +196,7 @@ func decodeTraceFunctionValues(info *funcInfo, data []byte, withRetval bool) ([]
 	return arguments, &TraceValue{Type: btfx.Repr(proto.Return), Value: value}, nil
 }
 
-func decodeTraceKprobeMultiValues(info *funcInfo, data []byte, withRetval bool) ([]TraceArgument, *TraceValue, error) {
+func decodeTraceMultiValues(info *funcInfo, data []byte, withRetval bool) ([]TraceArgument, *TraceValue, error) {
 	if info.proto == nil {
 		return nil, nil, nil
 	}
@@ -205,13 +205,13 @@ func decodeTraceKprobeMultiValues(info *funcInfo, data []byte, withRetval bool) 
 		return nil, nil, fmt.Errorf("function %s has invalid BTF prototype", info.name)
 	}
 
-	count := min(len(proto.Params), maxArgsKmulti)
-	need := maxArgsKmulti * 8
+	count := min(len(proto.Params), info.multiArgSlots)
+	need := info.multiArgSlots * 8
 	if withRetval {
 		need += 8
 	}
 	if len(data) < need {
-		return nil, nil, fmt.Errorf("kprobe.multi event for %s is truncated: got %d bytes, need %d", info.name, len(data), need)
+		return nil, nil, fmt.Errorf("multi event for %s is truncated: got %d bytes, need %d", info.name, len(data), need)
 	}
 	arguments := make([]TraceArgument, 0, count)
 	for i, param := range proto.Params[:count] {
@@ -233,7 +233,7 @@ func decodeTraceKprobeMultiValues(info *funcInfo, data []byte, withRetval bool) 
 	}
 	return arguments, &TraceValue{
 		Type:  btfx.Repr(proto.Return),
-		Value: decodeTraceRegister(proto.Return, data[maxArgsKmulti*8:(maxArgsKmulti+1)*8]),
+		Value: decodeTraceRegister(proto.Return, data[info.multiArgSlots*8:(info.multiArgSlots+1)*8]),
 	}, nil
 }
 
@@ -491,7 +491,7 @@ func (h *traceEventHandler) parse(data []byte) (*parsedTraceEvent, error) {
 	var retval *TraceValue
 	var err error
 	if haveFlag(raw.TraceeFlags, traceeFlagKmultiMode) {
-		arguments, retval, err = decodeTraceKprobeMultiValues(info, payload[:argSize], raw.Type == eventTypeFuncExit)
+		arguments, retval, err = decodeTraceMultiValues(info, payload[:argSize], raw.Type == eventTypeFuncExit)
 	} else {
 		arguments, retval, err = decodeTraceFunctionValues(info, payload[:argSize], raw.Type == eventTypeFuncExit)
 	}

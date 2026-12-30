@@ -13,23 +13,24 @@ import (
 )
 
 type funcInfo struct {
-	funcIP   uintptr
-	name     string
-	proto    *btf.Func
-	args     []funcArgumentOutput
-	params   []FuncParamFlags
-	retParam FuncParamFlags
-	progType ebpf.ProgramType
-	progID   uint32
+	funcIP        uintptr
+	name          string
+	proto         *btf.Func
+	args          []funcArgumentOutput
+	params        []FuncParamFlags
+	retParam      FuncParamFlags
+	progType      ebpf.ProgramType
+	progID        uint32
+	multiArgSlots int
 }
 
-func findKfuncInMulti(funcIP uintptr, helpers *Helpers) *KFunc {
+func findKfuncInMulti(funcIP uintptr, helpers *Helpers) (*KFunc, int) {
 	for _, km := range helpers.KfnsMulti {
 		if fn, ok := km.fns[funcIP]; ok {
-			return fn
+			return fn, km.argSlots
 		}
 	}
-	return nil
+	return nil, 0
 }
 
 func getFuncInfo(funcIP uintptr, helpers *Helpers, graph *FuncGraph, traceeFlags uint32) *funcInfo {
@@ -60,7 +61,7 @@ func getFuncInfo(funcIP uintptr, helpers *Helpers, graph *FuncGraph, traceeFlags
 
 	var fn *KFunc
 	if haveFlag(traceeFlags, traceeFlagKmultiMode) {
-		fn = findKfuncInMulti(funcIP, helpers)
+		fn, info.multiArgSlots = findKfuncInMulti(funcIP, helpers)
 	}
 	if fn == nil {
 		var ok bool
@@ -140,10 +141,11 @@ func outputEmptyArgs(sb *strings.Builder, withRetval, isKmulti bool) {
 func outputFuncArgsKmulti(sb *strings.Builder, fnInfo *funcInfo, helpers *Helpers, argsData []byte, withRetval bool) {
 	outputFnArgsKmulti(sb, fnInfo, helpers, argsData)
 
-	if !withRetval || len(argsData) < (maxArgsKmulti+1)*8 {
+	if !withRetval || len(argsData) < (fnInfo.multiArgSlots+1)*8 {
 		return
 	}
 
 	f := findSymbolHelper(uint64(fnInfo.funcIP), helpers)
-	outputFnRetvalKmulti(sb, fnInfo, argsData[maxArgsKmulti*8:], f)
+	// The return value is the last slot even when the IP has no matching BTF.
+	outputFnRetvalKmulti(sb, fnInfo, argsData[len(argsData)-8:], f)
 }

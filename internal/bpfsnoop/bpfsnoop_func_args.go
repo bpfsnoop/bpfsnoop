@@ -222,12 +222,7 @@ func outputFnArgsKmulti(sb *strings.Builder, info *funcInfo, helpers *Helpers, d
 
 	f := findSymbolHelper(uint64(info.funcIP), helpers)
 	params := info.proto.Type.(*btf.FuncProto).Params
-	limit := len(params)
-	showEllipsis := false
-	if limit > maxArgsKmulti {
-		limit = maxArgsKmulti
-		showEllipsis = true
-	}
+	limit := min(len(params), info.multiArgSlots)
 
 	for i := 0; i < limit; i++ {
 		param := params[i]
@@ -236,12 +231,12 @@ func outputFnArgsKmulti(sb *strings.Builder, info *funcInfo, helpers *Helpers, d
 		}
 
 		arg := uint64(0)
-		if i < maxArgsKmulti && len(data) >= (i+1)*8 {
+		if len(data) >= (i+1)*8 {
 			arg = getU64(data[i*8:])
 		}
 
 		valNext := uint64(0)
-		if i+1 < maxArgsKmulti && len(data) >= (i+2)*8 {
+		if i+1 < info.multiArgSlots && len(data) >= (i+2)*8 {
 			valNext = getU64(data[(i+1)*8:])
 		}
 
@@ -252,7 +247,7 @@ func outputFnArgsKmulti(sb *strings.Builder, info *funcInfo, helpers *Helpers, d
 			fmt.Fprintf(sb, "%s", fp)
 		}
 	}
-	if showEllipsis {
+	if limit < len(params) {
 		if limit != 0 {
 			fmt.Fprint(sb, ", ")
 		}

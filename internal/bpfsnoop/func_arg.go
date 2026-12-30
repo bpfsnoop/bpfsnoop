@@ -161,7 +161,7 @@ func injectOutputFuncArgs(prog *ebpf.ProgramSpec, prms []FuncParamFlags, ret Fun
 
 func genOutputKmultiFnArgs(argsNr int, withRetval bool) (asm.Instructions, int) {
 	// output_fn_args(__u64 *args, void *buff, __u64 retval)
-	// For kprobe.multi, use fixed raw argument slots only.
+	// Multi programs use a fixed number of raw slots for the whole group.
 	const regTmp = asm.R0
 
 	var insns asm.Instructions

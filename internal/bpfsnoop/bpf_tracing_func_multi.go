@@ -39,7 +39,13 @@ func skipKprobeMultiSymbol(sym string) bool {
 	return false
 }
 
+type multiGroupKey struct {
+	argIndex int
+	argSlots int
+}
+
 type kfuncMultiGroupInfo struct {
+	multiGroupKey
 	flt string
 	fns []string
 	k   []*KFunc
@@ -107,18 +113,20 @@ func (t *bpfTracing) traceFuncsMulti(errg *errgroup.Group, reusedMaps map[string
 		return fmt.Errorf("failed to load kprobe.multi available symbols: %w", err)
 	}
 
-	groups := make(map[int]*kfuncMultiGroupInfo)
+	groups := make(map[multiGroupKey]*kfuncMultiGroupInfo)
 	for _, fn := range fns {
 		for _, kf := range fn.fns {
 			idx := findMatchedArgIndex(kf)
 			assert.True(idx >= 0 || kf.Flag.argName == "", "Failed to find arg index")
-			g, ok := groups[idx]
+			key := multiGroupKey{argIndex: idx, argSlots: fn.argSlots}
+			g, ok := groups[key]
 			if !ok {
 				g = &kfuncMultiGroupInfo{
-					flt: kf.Flag.fltrExpr,
-					fn:  kf,
+					multiGroupKey: key,
+					flt:           kf.Flag.fltrExpr,
+					fn:            kf,
 				}
-				groups[idx] = g
+				groups[key] = g
 			}
 			g.fns = append(g.fns, kf.Ksym.name)
 			g.k = append(g.k, kf)
@@ -128,8 +136,7 @@ func (t *bpfTracing) traceFuncsMulti(errg *errgroup.Group, reusedMaps map[string
 	reusedMaps = maps.Clone(reusedMaps)
 	delete(reusedMaps, "bpfsnoop_fgraph_active")
 
-	for i, g := range groups {
-
+	for _, g := range groups {
 		symbols, skipped := filterKprobeMultiSymbols(g.fns, availableFilterFuncs)
 		if len(skipped) != 0 {
 			DebugLog("Skip unavailable kprobe.multi symbols: %v for filter [%s]", skipped, g.flt)
@@ -141,31 +148,31 @@ func (t *bpfTracing) traceFuncsMulti(errg *errgroup.Group, reusedMaps map[string
 
 		g.fns = symbols
 		errg.Go(func() error {
-			return t.traceKfuncMulti(reusedMaps, g, i)
+			return t.traceKfuncMulti(reusedMaps, g)
 		})
 	}
 
 	return nil
 }
 
-func (t *bpfTracing) traceKfuncMulti(reusedMaps map[string]*ebpf.Map, g *kfuncMultiGroupInfo, idx int) error {
+func (t *bpfTracing) traceKfuncMulti(reusedMaps map[string]*ebpf.Map, g *kfuncMultiGroupInfo) error {
 	fn := g.fn
 	sessionMode := fn.Flag.both && hasKprobeSession
 	if sessionMode {
-		return t.traceKfuncMultiMode(reusedMaps, g, false, true, idx)
+		return t.traceKfuncMultiMode(reusedMaps, g, false, true)
 	}
 
 	if fn.Flag.both {
-		if err := t.traceKfuncMultiMode(reusedMaps, g, false, false, idx); err != nil {
+		if err := t.traceKfuncMultiMode(reusedMaps, g, false, false); err != nil {
 			return err
 		}
-		return t.traceKfuncMultiMode(reusedMaps, g, true, false, idx)
+		return t.traceKfuncMultiMode(reusedMaps, g, true, false)
 	}
 
-	return t.traceKfuncMultiMode(reusedMaps, g, hasModeExit(), false, idx)
+	return t.traceKfuncMultiMode(reusedMaps, g, hasModeExit(), false)
 }
 
-func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfuncMultiGroupInfo, isExit, sessionMode bool, idx int) error {
+func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfuncMultiGroupInfo, isExit, sessionMode bool) error {
 	spec, err := bpf.LoadKmulti()
 	if err != nil {
 		return fmt.Errorf("failed to load kmulti bpf spec: %w", err)
@@ -230,7 +237,7 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 	}
 
 	withRet := sessionMode || isExit
-	fnArgsBufSize, err := injectOutputKmultiFnArgs(progSpec, maxArgsKmulti, withRet)
+	fnArgsBufSize, err := injectOutputKmultiFnArgs(progSpec, g.argSlots, withRet)
 	if err != nil {
 		return fmt.Errorf("failed to inject output func args for kmulti: %w", err)
 	}
@@ -247,7 +254,7 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 
 	err = setBpfsnoopConfig(spec, traceeConfig{
 		funcIP:        0,
-		fnArgsNr:      maxArgsKmulti,
+		fnArgsNr:      g.argSlots,
 		fnArgsBufSz:   fnArgsBufSize,
 		argEntrySz:    argEntrySize,
 		argExitSz:     argExitSize,
@@ -307,9 +314,9 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 		return fmt.Errorf("failed to attach tracing prog to target %v in multi mode (attach type: %s): %w", symbols, attachType, err)
 	}
 
-	verboseLogIf(sessionMode, "Tracing(kprobe.session) %d kernel functions[%d:%s]: %v", len(symbols), idx, fn.Flag.argName, symbols)
-	verboseLogIf(!sessionMode && isExit, "Tracing(kretprobe.multi) %d kernel functions[%d:%s]: %v", len(symbols), idx, fn.Flag.argName, symbols)
-	verboseLogIf(!sessionMode && !isExit, "Tracing(kprobe.multi) %d kernel functions[%d:%s]: %v", len(symbols), idx, fn.Flag.argName, symbols)
+	verboseLogIf(sessionMode, "Tracing(kprobe.session) %d kernel functions[%d:%s]: %v", len(symbols), g.argIndex, fn.Flag.argName, symbols)
+	verboseLogIf(!sessionMode && isExit, "Tracing(kretprobe.multi) %d kernel functions[%d:%s]: %v", len(symbols), g.argIndex, fn.Flag.argName, symbols)
+	verboseLogIf(!sessionMode && !isExit, "Tracing(kprobe.multi) %d kernel functions[%d:%s]: %v", len(symbols), g.argIndex, fn.Flag.argName, symbols)
 
 	t.llock.Lock()
 	t.progs = append(t.progs, prog)

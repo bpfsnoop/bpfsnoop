@@ -12,17 +12,16 @@ const (
 	maxArgsArm64 = 8
 )
 
-var maxArgsKmulti int = maxArgsAmd64
-
-func init() {
+func kprobeMultiArgSlots() int {
 	if onArm64 {
-		maxArgsKmulti = maxArgsArm64
+		return maxArgsArm64
 	}
+	return maxArgsAmd64
 }
 
 type kfuncInfoMulti struct {
-	kfn string
-	fns KFuncs
+	argSlots int // Fixed number of raw argument slots, excluding the return value.
+	fns      KFuncs
 }
 
 func FindKernelFuncsMulti(kfuncs []string, ksyms *Kallsyms) ([]kfuncInfoMulti, error) {
@@ -34,6 +33,7 @@ func FindKernelFuncsMulti(kfuncs []string, ksyms *Kallsyms) ([]kfuncInfoMulti, e
 		return nil, fmt.Errorf("kprobe.multi is not supported")
 	}
 
+	argSlots := kprobeMultiArgSlots()
 	kmulti := make([]kfuncInfoMulti, 0, len(kfuncs))
 
 	kmods, err := prepareKmods(kfuncs, ksyms)
@@ -42,14 +42,14 @@ func FindKernelFuncsMulti(kfuncs []string, ksyms *Kallsyms) ([]kfuncInfoMulti, e
 	}
 
 	for _, kf := range kfuncs {
-		fns, err := searchKernelFuncs([]string{kf}, kmods, ksyms, maxArgsKmulti)
+		fns, err := searchKernelFuncs([]string{kf}, kmods, ksyms, argSlots)
 		if err != nil {
 			return nil, fmt.Errorf("failed to search kernel functions for '%s': %w", kf, err)
 		}
 
 		kmulti = append(kmulti, kfuncInfoMulti{
-			kfn: kf,
-			fns: fns,
+			argSlots: argSlots,
+			fns:      fns,
 		})
 	}
 
