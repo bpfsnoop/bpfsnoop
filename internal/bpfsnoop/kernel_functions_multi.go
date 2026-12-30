@@ -32,6 +32,36 @@ type kfuncInfoMulti struct {
 	fns KFuncs
 }
 
+func (fn *KFunc) supportsTracingMulti() bool {
+	// A union return would invalidate the entire multi link.
+	_, union := btf.UnderlyingType(fn.Func.Type.(*btf.FuncProto).Return).(*btf.Union)
+	return !union && !fn.Ksym.duped && len(fn.Prms) <= MAX_BPF_FUNC_ARGS
+}
+
+func (fn *KFunc) canAutoTraceMulti() bool {
+	if !hasTracingMulti || !fn.glob || fn.IsTp || fn.Insn || fn.Flag.graph || fn.Flag.pkt {
+		return false
+	}
+	if len(argFilter.args) != 0 || len(argOutput.args) != 0 || pktFilter.expr != "" || outputPkt {
+		return false
+	}
+	if fn.Btf != getKernelBTF() || fn.Ksym.mod != "" || skipMultiSymbol(fn.Name()) || !fn.supportsTracingMulti() {
+		return false
+	}
+
+	// Multi events contain raw slots only. Preserve automatic string and
+	// numeric pointer reads by keeping these functions on individual links.
+	if fn.Ret.IsStr || fn.Ret.IsNumberPtr {
+		return false
+	}
+	for _, p := range fn.Prms {
+		if p.IsStr || p.IsNumberPtr {
+			return false
+		}
+	}
+	return true
+}
+
 func FindKernelFuncsMulti(kfuncs []string, ksyms *Kallsyms) ([]kfuncInfoMulti, error) {
 	if len(kfuncs) == 0 {
 		return nil, nil
@@ -60,13 +90,8 @@ func FindKernelFuncsMulti(kfuncs []string, ksyms *Kallsyms) ([]kfuncInfoMulti, e
 			continue
 		}
 		if hasTracingMulti && fn.Btf == kernel && fn.Ksym.mod == "" {
-			if fn.Ksym.duped || len(fn.Prms) > MAX_BPF_FUNC_ARGS {
+			if !fn.supportsTracingMulti() {
 				VerboseLog("Skip unsupported tracing.multi target %s", fn.Name())
-				continue
-			}
-			// A union return would invalidate the entire multi link.
-			if _, ok := btf.UnderlyingType(fn.Func.Type.(*btf.FuncProto).Return).(*btf.Union); ok {
-				VerboseLog("Skip function %s with union return type", fn.Name())
 				continue
 			}
 			tracing[ip] = fn

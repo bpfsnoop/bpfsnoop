@@ -61,6 +61,36 @@ trigger: ping -c 1 -s 64 127.0.0.1
 
 ---
 
+# A wildcard keeps the ordinary exit default while sharing a link.
+name: kfuncs::wildcard:multi
+feature: tracing.multi
+tag: kfuncs,multi
+test: -k 'i*_rcv:skb' --filter-comm ping -v
+match: Tracing(fexit.multi)
+trigger: ping -c 1 127.0.0.1
+
+---
+
+# Functions requiring pointer reads keep individual links.
+name: kfuncs::wildcard:pointer
+feature: tracing.multi
+tag: kfuncs,multi
+test: -k '*dev_get_by_name*' -v
+match: Tracing(fexit) kernel function dev_get_by_name_rcu
+trigger: ping -I lo -c 1 127.0.0.1
+
+---
+
+# Wildcards with argument output still use per-function capture.
+name: kfuncs::wildcard:output
+feature: tracing.multi
+tag: kfuncs,multi
+test: -k 'i*_rcv:skb' --output-arg 'skb->len' -v
+match: Arg attrs:
+trigger: ping -c 1 127.0.0.1
+
+---
+
 # Both functions take skb in slot 0, but only ip_rcv requests exit events.
 name: kfuncs::ip_rcv:multi:mixed
 feature: tracing.multi

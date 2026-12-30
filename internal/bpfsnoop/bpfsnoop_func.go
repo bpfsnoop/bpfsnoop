@@ -30,7 +30,8 @@ func findKfuncInMulti(funcIP uintptr, helpers *Helpers) (*KFunc, int) {
 			return fn, km.argSlots
 		}
 	}
-	return nil, 0
+	// Automatically grouped wildcards retain their ordinary -k metadata.
+	return helpers.Kfuncs[funcIP], MAX_BPF_FUNC_ARGS
 }
 
 func getFuncInfo(funcIP uintptr, helpers *Helpers, graph *FuncGraph, traceeFlags uint32) *funcInfo {

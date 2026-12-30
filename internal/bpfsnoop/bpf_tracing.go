@@ -121,9 +121,7 @@ func NewBPFTracing(spec *ebpf.CollectionSpec, reusedMaps map[string]*ebpf.Map, b
 	}
 
 	t.traceProgs(&errg, spec, reusedMaps, bprogs)
-	if err := t.traceFuncs(&errg, spec, reusedMaps, kfuncs); err != nil {
-		return nil, fmt.Errorf("failed to prepare tracing funcs: %w", err)
-	}
+	t.traceFuncs(&errg, spec, reusedMaps, kfuncs)
 
 	if err := t.traceFuncsMulti(&errg, reusedMaps, kfuncsMulti); err != nil {
 		return nil, fmt.Errorf("failed to trace kfunc in multi-mode: %w", err)

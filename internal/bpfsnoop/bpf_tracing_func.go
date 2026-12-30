@@ -189,43 +189,65 @@ func (t *bpfTracing) traceFunc(spec *ebpf.CollectionSpec, reusedMaps map[string]
 	return nil
 }
 
-func (t *bpfTracing) traceFuncs(errg *errgroup.Group, spec *ebpf.CollectionSpec, reusedMaps map[string]*ebpf.Map, kfuncs KFuncs) error {
-	if len(kfuncs) == 0 {
-		return nil
+func (t *bpfTracing) traceFuncs(errg *errgroup.Group, spec *ebpf.CollectionSpec, reusedMaps map[string]*ebpf.Map, kfuncs KFuncs) {
+	groups := make(multiGroups)
+	mode := multiMode{tracing: true, argSlots: MAX_BPF_FUNC_ARGS}
+	for _, fn := range kfuncs {
+		if fn.canAutoTraceMulti() {
+			if err := groups.add(mode, fn); err == nil {
+				continue
+			} else {
+				VerboseLog("Using individual tracing for %s: %v", fn.Name(), err)
+			}
+		}
+		t.traceSingleFunc(errg, spec, reusedMaps, fn)
 	}
 
-	for _, fn := range kfuncs {
-		bothEntryExit := fn.Insn || fn.Flag.graph || fn.Flag.both
-		fn := fn
-
-		if fn.IsTp {
-			errg.Go(func() error {
-				return t.traceFunc(spec, reusedMaps, fn, false, false, false, fn.Flag.stack)
-			})
+	for _, g := range groups {
+		if len(g.k) == 1 {
+			t.traceSingleFunc(errg, spec, reusedMaps, g.fn)
 			continue
 		}
-
-		if bothEntryExit {
-			if hasFsession {
-				errg.Go(func() error {
-					return t.traceFunc(spec, reusedMaps, fn, true, true, true, fn.Flag.stack)
-				})
-				continue
+		errg.Go(func() error {
+			if err := t.traceKfuncMulti(multiMaps(reusedMaps), g); err != nil {
+				VerboseLog("Retrying %d functions individually after tracing.multi failed: %v", len(g.k), err)
+				for _, fn := range g.k {
+					t.traceSingleFunc(errg, spec, reusedMaps, fn)
+				}
 			}
+			return nil
+		})
+	}
+}
 
-			errg.Go(func() error {
-				return t.traceFunc(spec, reusedMaps, fn, true, false, false, false)
-			})
+func (t *bpfTracing) traceSingleFunc(errg *errgroup.Group, spec *ebpf.CollectionSpec, reusedMaps map[string]*ebpf.Map, fn *KFunc) {
+	bothEntryExit := fn.Insn || fn.Flag.graph || fn.Flag.both
 
-			errg.Go(func() error {
-				return t.traceFunc(spec, reusedMaps, fn, true, true, false, fn.Flag.stack)
-			})
-		} else {
-			errg.Go(func() error {
-				return t.traceFunc(spec, reusedMaps, fn, false, hasModeExit(), false, fn.Flag.stack)
-			})
-		}
+	if fn.IsTp {
+		errg.Go(func() error {
+			return t.traceFunc(spec, reusedMaps, fn, false, false, false, fn.Flag.stack)
+		})
+		return
 	}
 
-	return nil
+	if bothEntryExit {
+		if hasFsession {
+			errg.Go(func() error {
+				return t.traceFunc(spec, reusedMaps, fn, true, true, true, fn.Flag.stack)
+			})
+			return
+		}
+
+		errg.Go(func() error {
+			return t.traceFunc(spec, reusedMaps, fn, true, false, false, false)
+		})
+
+		errg.Go(func() error {
+			return t.traceFunc(spec, reusedMaps, fn, true, true, false, fn.Flag.stack)
+		})
+	} else {
+		errg.Go(func() error {
+			return t.traceFunc(spec, reusedMaps, fn, false, hasModeExit(), false, fn.Flag.stack)
+		})
+	}
 }

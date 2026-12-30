@@ -90,37 +90,57 @@ func readAvailableFilterFunctions() ([]string, error) {
 	return slices.Sorted(maps.Keys(seen)), nil
 }
 
-func (t *bpfTracing) traceFuncsMulti(errg *errgroup.Group, reusedMaps map[string]*ebpf.Map, fns []kfuncInfoMulti) error {
-	groups := make(map[multiGroupKey]*kfuncMultiGroupInfo)
-	for _, fn := range fns {
-		for _, kf := range fn.fns {
-			idx := findMatchedArgIndex(kf)
-			flag := kf.Flag
-			assert.True(idx >= 0 || flag.argName == "", "Failed to find arg index")
-			key := multiGroupKey{
-				multiMode: fn.multiMode, argIndex: idx,
-				both: flag.both, stack: flag.stack, lbr: flag.lbr, pkt: flag.pkt,
-			}
-			g := groups[key]
-			if g == nil {
-				g = &kfuncMultiGroupInfo{multiGroupKey: key, fn: kf}
-				groups[key] = g
-			}
-			if fn.tracing {
-				id, err := kf.Btf.TypeID(kf.Func)
-				if err != nil {
-					return fmt.Errorf("failed to get BTF ID for %s: %w", kf.Name(), err)
-				}
-				g.ids = append(g.ids, id)
-			}
-			g.fns = append(g.fns, kf.Ksym.name)
-			g.k = append(g.k, kf)
+type multiGroups map[multiGroupKey]*kfuncMultiGroupInfo
+
+func (groups multiGroups) add(mode multiMode, fn *KFunc) error {
+	idx := findMatchedArgIndex(fn)
+	flag := fn.Flag
+	assert.True(idx >= 0 || flag.argName == "", "Failed to find arg index")
+
+	key := multiGroupKey{
+		multiMode: mode, argIndex: idx,
+		both: flag.both, stack: flag.stack, lbr: flag.lbr, pkt: flag.pkt,
+	}
+
+	var id btf.TypeID
+	if mode.tracing {
+		var err error
+		id, err = fn.Btf.TypeID(fn.Func)
+		if err != nil {
+			return fmt.Errorf("failed to get BTF ID for %s: %w", fn.Name(), err)
 		}
 	}
 
-	reusedMaps = maps.Clone(reusedMaps)
-	delete(reusedMaps, "bpfsnoop_fgraph_active")
+	g := groups[key]
+	if g == nil {
+		g = &kfuncMultiGroupInfo{multiGroupKey: key, fn: fn}
+		groups[key] = g
+	}
+	if mode.tracing {
+		g.ids = append(g.ids, id)
+	}
+	g.fns = append(g.fns, fn.Ksym.name)
+	g.k = append(g.k, fn)
+	return nil
+}
 
+func multiMaps(reusedMaps map[string]*ebpf.Map) map[string]*ebpf.Map {
+	m := maps.Clone(reusedMaps)
+	delete(m, "bpfsnoop_fgraph_active")
+	return m
+}
+
+func (t *bpfTracing) traceFuncsMulti(errg *errgroup.Group, reusedMaps map[string]*ebpf.Map, fns []kfuncInfoMulti) error {
+	groups := make(multiGroups)
+	for _, fn := range fns {
+		for _, kf := range fn.fns {
+			if err := groups.add(fn.multiMode, kf); err != nil {
+				return err
+			}
+		}
+	}
+
+	reusedMaps = multiMaps(reusedMaps)
 	for _, g := range groups {
 		errg.Go(func() error {
 			return t.traceKfuncMulti(reusedMaps, g)
@@ -205,7 +225,6 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 			f.Pkt = fn.Pkt
 			f.Args = fn.Args
 			f.Data = fn.Data
-			f.Flag = fn.Flag
 			f.Flag.funcName = f.Ksym.name
 		}
 	}
@@ -300,7 +319,11 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 		return fmt.Errorf("failed to attach %s to %v: %w", mode, g.fns, err)
 	}
 
-	VerboseLog("Tracing(%s) %d kernel functions[%d:%s]: %v", mode, len(g.fns), g.argIndex, fn.Flag.argName, g.fns)
+	arg := ""
+	if g.argIndex >= 0 {
+		arg = fmt.Sprintf("[%d:%s]", g.argIndex, fn.Flag.argName)
+	}
+	VerboseLog("Tracing(%s) %d kernel functions%s: %v", mode, len(g.fns), arg, g.fns)
 
 	t.llock.Lock()
 	t.progs = append(t.progs, prog)

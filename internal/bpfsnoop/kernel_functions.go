@@ -79,6 +79,7 @@ type KFunc struct {
 	Flag progFlagImmInfo
 	IsTp bool
 	Pkt  bool
+	glob bool
 }
 
 func (k *KFunc) Name() string {
@@ -152,6 +153,7 @@ func matchKernelFunc(matches []*kfuncMatch, fn *btf.Func, maxArgs int, ksyms *Ka
 
 	if len(funcProto.Params) <= maxArgs {
 		kf := KFunc{Ksym: ksym, Func: fn}
+		kf.glob = strings.ContainsAny(match.flag.name, "*?[{")
 		kf.Prms = params
 		kf.Insn = match.flag.insn
 		kf.Flag = match.flag.progFlagImmInfo
