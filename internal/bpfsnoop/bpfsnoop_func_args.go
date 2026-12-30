@@ -212,6 +212,14 @@ func outputFnArgs(sb *strings.Builder, info *funcInfo, helpers *Helpers, data []
 	outputFnRetval(sb, info, retStr, data, f)
 }
 
+func (info *funcInfo) nextMultiSlot(slot int) int {
+	next := slot + 1
+	if next < info.multiArgSlots && next < len(info.params) && info.params[next].partOfPrevParam {
+		next++
+	}
+	return next
+}
+
 func outputFnArgsKmulti(sb *strings.Builder, info *funcInfo, helpers *Helpers, data []byte) {
 	fmt.Fprintf(sb, "=(")
 
@@ -222,23 +230,25 @@ func outputFnArgsKmulti(sb *strings.Builder, info *funcInfo, helpers *Helpers, d
 
 	f := findSymbolHelper(uint64(info.funcIP), helpers)
 	params := info.proto.Type.(*btf.FuncProto).Params
-	limit := min(len(params), info.multiArgSlots)
-
-	for i := 0; i < limit; i++ {
-		param := params[i]
+	slot := 0
+	for i, param := range params {
 		if i != 0 {
 			fmt.Fprint(sb, ", ")
 		}
-
-		arg := uint64(0)
-		if len(data) >= (i+1)*8 {
-			arg = getU64(data[i*8:])
+		if slot >= info.multiArgSlots {
+			fmt.Fprint(sb, "...")
+			break
 		}
 
-		valNext := uint64(0)
-		if i+1 < info.multiArgSlots && len(data) >= (i+2)*8 {
-			valNext = getU64(data[(i+1)*8:])
+		arg, valNext := uint64(0), uint64(0)
+		if len(data) >= (slot+1)*8 {
+			arg = getU64(data[slot*8:])
 		}
+		next := info.nextMultiSlot(slot)
+		if next == slot+2 && len(data) >= next*8 {
+			valNext = getU64(data[(slot+1)*8:])
+		}
+		slot = next
 
 		fp := btfx.ReprFuncParam(&param, i, false, false, arg, 0, valNext, "", f)
 		if colorfulOutput {
@@ -246,12 +256,6 @@ func outputFnArgsKmulti(sb *strings.Builder, info *funcInfo, helpers *Helpers, d
 		} else {
 			fmt.Fprintf(sb, "%s", fp)
 		}
-	}
-	if limit < len(params) {
-		if limit != 0 {
-			fmt.Fprint(sb, ", ")
-		}
-		fmt.Fprint(sb, "...")
 	}
 
 	fmt.Fprintf(sb, ")")

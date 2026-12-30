@@ -94,7 +94,7 @@ Usage of bpfsnoop:
       --filter-pid uint32           filter pid for tracing
       --filter-pkt string           filter skb/xdp argument with a pcap-filter(7) expression; prefix with '(r)' for a packet-typed return value
       --kernel-vmlinux string       specific kernel vmlinux directory to search vmlinux and modules dbgsym files
-  -k, --kfunc strings               filter kernel functions, '(i)' prefix means insn tracing, '<kfunc>[:<arg>][:<type>]' format, e.g. 'tcp_v4_connect:sk:struct sock *', '*:(struct sk_buff *)skb'
+  -k, --kfunc strings               filter kernel functions, '(i)' for insn tracing, '(m)' for tracing.multi (up to 12 argument slots) or kprobe.multi fallback, '<kfunc>[:<arg>][:<type>]' format
       --kfunc-all-kmods             filter functions in all kernel modules
       --kfunc-kmods strings         filter functions in specified kernel modules
       --limit-events uint           limited number events to output, 0 to output all events

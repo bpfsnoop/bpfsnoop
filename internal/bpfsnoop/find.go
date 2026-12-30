@@ -62,7 +62,7 @@ func findKernelSymbolInfo(name string, ksyms *Kallsyms) (FindKernelFunctionInfo,
 			Module:    module,
 		})
 	}
-	info.KprobeMultiEntry = !skipKprobeMultiSymbol(name)
+	info.KprobeMultiEntry = !skipMultiSymbol(name)
 	info.KprobeMultiExit = info.KprobeMultiEntry && !slices.Contains(noreturnFuncs, name)
 	return info, true
 }

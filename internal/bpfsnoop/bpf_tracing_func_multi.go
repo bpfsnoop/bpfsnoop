@@ -23,15 +23,15 @@ import (
 )
 
 // tools/testing/selftests/bpf/trace_helpers.c::skip_entry()
-var kprobe_trace_skip_entry = []string{
+var multiSkipPrefixes = []string{
 	"arch_cpu_idle",
 	"default_idle",
 	"rcu_",
 	"__ftrace_invalid_address__",
 }
 
-func skipKprobeMultiSymbol(sym string) bool {
-	for _, entry := range kprobe_trace_skip_entry {
+func skipMultiSymbol(sym string) bool {
+	for _, entry := range multiSkipPrefixes {
 		if strings.HasPrefix(sym, entry) {
 			return true
 		}
@@ -40,13 +40,14 @@ func skipKprobeMultiSymbol(sym string) bool {
 }
 
 type multiGroupKey struct {
-	argIndex int
-	argSlots int
+	multiMode
+	argIndex              int
+	both, stack, lbr, pkt bool
 }
 
 type kfuncMultiGroupInfo struct {
 	multiGroupKey
-	flt string
+	ids []btf.TypeID
 	fns []string
 	k   []*KFunc
 	fn  *KFunc
@@ -89,44 +90,28 @@ func readAvailableFilterFunctions() ([]string, error) {
 	return slices.Sorted(maps.Keys(seen)), nil
 }
 
-func filterKprobeMultiSymbols(symbols, funcs []string) ([]string, []string) {
-	keep := make([]string, 0, len(symbols))
-	skip := make([]string, 0)
-	for _, sym := range symbols {
-		if skipKprobeMultiSymbol(sym) {
-			skip = append(skip, sym)
-			continue
-		}
-
-		if _, ok := slices.BinarySearch(funcs, sym); ok {
-			keep = append(keep, sym)
-		} else {
-			skip = append(skip, sym)
-		}
-	}
-	return keep, skip
-}
-
 func (t *bpfTracing) traceFuncsMulti(errg *errgroup.Group, reusedMaps map[string]*ebpf.Map, fns []kfuncInfoMulti) error {
-	availableFilterFuncs, err := loadAvailableFilterFunctions()
-	if err != nil {
-		return fmt.Errorf("failed to load kprobe.multi available symbols: %w", err)
-	}
-
 	groups := make(map[multiGroupKey]*kfuncMultiGroupInfo)
 	for _, fn := range fns {
 		for _, kf := range fn.fns {
 			idx := findMatchedArgIndex(kf)
-			assert.True(idx >= 0 || kf.Flag.argName == "", "Failed to find arg index")
-			key := multiGroupKey{argIndex: idx, argSlots: fn.argSlots}
-			g, ok := groups[key]
-			if !ok {
-				g = &kfuncMultiGroupInfo{
-					multiGroupKey: key,
-					flt:           kf.Flag.fltrExpr,
-					fn:            kf,
-				}
+			flag := kf.Flag
+			assert.True(idx >= 0 || flag.argName == "", "Failed to find arg index")
+			key := multiGroupKey{
+				multiMode: fn.multiMode, argIndex: idx,
+				both: flag.both, stack: flag.stack, lbr: flag.lbr, pkt: flag.pkt,
+			}
+			g := groups[key]
+			if g == nil {
+				g = &kfuncMultiGroupInfo{multiGroupKey: key, fn: kf}
 				groups[key] = g
+			}
+			if fn.tracing {
+				id, err := kf.Btf.TypeID(kf.Func)
+				if err != nil {
+					return fmt.Errorf("failed to get BTF ID for %s: %w", kf.Name(), err)
+				}
+				g.ids = append(g.ids, id)
 			}
 			g.fns = append(g.fns, kf.Ksym.name)
 			g.k = append(g.k, kf)
@@ -137,16 +122,6 @@ func (t *bpfTracing) traceFuncsMulti(errg *errgroup.Group, reusedMaps map[string
 	delete(reusedMaps, "bpfsnoop_fgraph_active")
 
 	for _, g := range groups {
-		symbols, skipped := filterKprobeMultiSymbols(g.fns, availableFilterFuncs)
-		if len(skipped) != 0 {
-			DebugLog("Skip unavailable kprobe.multi symbols: %v for filter [%s]", skipped, g.flt)
-		}
-		if len(symbols) == 0 {
-			VerboseLog("Skipped attaching kprobe.multi, no available symbols for filter [%s]", g.flt)
-			continue
-		}
-
-		g.fns = symbols
 		errg.Go(func() error {
 			return t.traceKfuncMulti(reusedMaps, g)
 		})
@@ -156,13 +131,11 @@ func (t *bpfTracing) traceFuncsMulti(errg *errgroup.Group, reusedMaps map[string
 }
 
 func (t *bpfTracing) traceKfuncMulti(reusedMaps map[string]*ebpf.Map, g *kfuncMultiGroupInfo) error {
-	fn := g.fn
-	sessionMode := fn.Flag.both && hasKprobeSession
-	if sessionMode {
+	if g.both && (g.tracing || hasKprobeSession) {
 		return t.traceKfuncMultiMode(reusedMaps, g, false, true)
 	}
 
-	if fn.Flag.both {
+	if g.both {
 		if err := t.traceKfuncMultiMode(reusedMaps, g, false, false); err != nil {
 			return err
 		}
@@ -201,8 +174,7 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 
 	tracingFuncName := "bpfsnoop_kmulti"
 	progSpec := spec.Programs[tracingFuncName]
-	funcProto := fn.Func.Type.(*btf.FuncProto)
-	params := funcProto.Params
+	params := multiParams(fn)
 	if isExit || pktFilter.expr == "" {
 		pktFilter.clear(progSpec)
 	}
@@ -279,46 +251,56 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 		return fmt.Errorf("failed to set bpfsnoop config: %w", err)
 	}
 
-	attachType := ebpf.AttachTraceKprobeMulti
-	if sessionMode {
-		attachType = ebpf.AttachTraceKprobeSession
+	mode := "kprobe.multi"
+	if g.tracing {
+		if err := spec.Variables["TRACING_MULTI"].Set(true); err != nil {
+			return fmt.Errorf("failed to enable tracing.multi: %w", err)
+		}
+		progSpec.Type = ebpf.Tracing
+		switch {
+		case sessionMode:
+			mode, progSpec.AttachType = "fsession.multi", ebpf.AttachTraceFSessionMulti
+		case isExit:
+			mode, progSpec.AttachType = "fexit.multi", ebpf.AttachTraceFExitMulti
+		default:
+			mode, progSpec.AttachType = "fentry.multi", ebpf.AttachTraceFEntryMulti
+		}
+	} else if sessionMode {
+		mode, progSpec.AttachType = "kprobe.session", ebpf.AttachTraceKprobeSession
+	} else if isExit {
+		mode = "kretprobe.multi"
 	}
-	progSpec.AttachType = attachType
 
 	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{
 		MapReplacements: reusedMaps,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to create bpf collection for tracing in multi mode: %w", err)
+		return fmt.Errorf("failed to create BPF collection for %s: %w", mode, err)
 	}
 	defer coll.Close()
 
 	prog := coll.Programs[tracingFuncName]
 	delete(coll.Programs, tracingFuncName)
 
-	symbols := g.fns
-	opts := link.KprobeMultiOptions{
-		Symbols: symbols,
-		Session: sessionMode,
-	}
-
 	var l link.Link
-	if isExit && !sessionMode {
-		l, err = link.KretprobeMulti(prog, opts)
-	} else {
-		l, err = link.KprobeMulti(prog, opts)
+	switch {
+	case g.tracing:
+		l, err = link.AttachTracingMulti(link.TracingMultiOptions{
+			Program:    prog,
+			AttachType: progSpec.AttachType,
+			BTFIDs:     g.ids,
+		})
+	case isExit:
+		l, err = link.KretprobeMulti(prog, link.KprobeMultiOptions{Symbols: g.fns})
+	default:
+		l, err = link.KprobeMulti(prog, link.KprobeMultiOptions{Symbols: g.fns, Session: sessionMode})
 	}
 	if err != nil {
 		_ = prog.Close()
-		debugLogIf(sessionMode, "Tracing mode is kprobe.session")
-		debugLogIf(!sessionMode && isExit, "Tracing mode is kretprobe.multi")
-		debugLogIf(!sessionMode && !isExit, "Tracing mode is kprobe.multi")
-		return fmt.Errorf("failed to attach tracing prog to target %v in multi mode (attach type: %s): %w", symbols, attachType, err)
+		return fmt.Errorf("failed to attach %s to %v: %w", mode, g.fns, err)
 	}
 
-	verboseLogIf(sessionMode, "Tracing(kprobe.session) %d kernel functions[%d:%s]: %v", len(symbols), g.argIndex, fn.Flag.argName, symbols)
-	verboseLogIf(!sessionMode && isExit, "Tracing(kretprobe.multi) %d kernel functions[%d:%s]: %v", len(symbols), g.argIndex, fn.Flag.argName, symbols)
-	verboseLogIf(!sessionMode && !isExit, "Tracing(kprobe.multi) %d kernel functions[%d:%s]: %v", len(symbols), g.argIndex, fn.Flag.argName, symbols)
+	VerboseLog("Tracing(%s) %d kernel functions[%d:%s]: %v", mode, len(g.fns), g.argIndex, fn.Flag.argName, g.fns)
 
 	t.llock.Lock()
 	t.progs = append(t.progs, prog)
@@ -331,11 +313,27 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 	return nil
 }
 
-// findMatchedArgIndex returns the parameter index of the matched argument
-// in the function's BTF signature.
+// The expression compiler indexes parameters by raw argument slot.
+// Leave an unnamed slot after each two-slot parameter.
+func multiParams(fn *KFunc) []btf.FuncParam {
+	params := fn.Func.Type.(*btf.FuncProto).Params
+	if len(fn.Prms) == len(params) {
+		return params
+	}
+	slots := make([]btf.FuncParam, len(fn.Prms))
+	for i, flags := range fn.Prms {
+		if !flags.partOfPrevParam {
+			slots[i], params = params[0], params[1:]
+		}
+	}
+	return slots
+}
+
 func findMatchedArgIndex(fn *KFunc) int {
-	funcProto := fn.Func.Type.(*btf.FuncProto)
-	for i, p := range funcProto.Params {
+	if fn.Flag.argName == "" {
+		return -1
+	}
+	for i, p := range multiParams(fn) {
 		if p.Name == fn.Flag.argName {
 			return i
 		}

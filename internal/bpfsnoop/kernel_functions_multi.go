@@ -5,6 +5,9 @@ package bpfsnoop
 
 import (
 	"fmt"
+	"slices"
+
+	"github.com/cilium/ebpf/btf"
 )
 
 const (
@@ -19,9 +22,14 @@ func kprobeMultiArgSlots() int {
 	return maxArgsAmd64
 }
 
+type multiMode struct {
+	tracing  bool
+	argSlots int // Number of raw argument slots, excluding the return value.
+}
+
 type kfuncInfoMulti struct {
-	argSlots int // Fixed number of raw argument slots, excluding the return value.
-	fns      KFuncs
+	multiMode
+	fns KFuncs
 }
 
 func FindKernelFuncsMulti(kfuncs []string, ksyms *Kallsyms) ([]kfuncInfoMulti, error) {
@@ -29,29 +37,83 @@ func FindKernelFuncsMulti(kfuncs []string, ksyms *Kallsyms) ([]kfuncInfoMulti, e
 		return nil, nil
 	}
 
-	if !hasKprobeMulti {
-		return nil, fmt.Errorf("kprobe.multi is not supported")
+	if !hasTracingMulti && !hasKprobeMulti {
+		return nil, fmt.Errorf("neither tracing.multi nor kprobe.multi is supported")
 	}
 
-	argSlots := kprobeMultiArgSlots()
-	kmulti := make([]kfuncInfoMulti, 0, len(kfuncs))
-
-	kmods, err := prepareKmods(kfuncs, ksyms)
+	probeSlots := kprobeMultiArgSlots()
+	limit := probeSlots
+	if hasTracingMulti {
+		limit = MAX_BPF_FUNC_ARGS
+	}
+	fns, err := FindKernelFuncs(kfuncs, ksyms, limit)
 	if err != nil {
 		return nil, err
 	}
 
-	for _, kf := range kfuncs {
-		fns, err := searchKernelFuncs([]string{kf}, kmods, ksyms, argSlots)
-		if err != nil {
-			return nil, fmt.Errorf("failed to search kernel functions for '%s': %w", kf, err)
+	// A tracing_multi link resolves all IDs against the program's BTF.
+	// The current loader targets vmlinux, so keep module functions on kprobes.
+	kernel := getKernelBTF()
+	tracing, probes := make(KFuncs), make(KFuncs)
+	for ip, fn := range fns {
+		if skipMultiSymbol(fn.Ksym.name) {
+			continue
 		}
-
-		kmulti = append(kmulti, kfuncInfoMulti{
-			argSlots: argSlots,
-			fns:      fns,
-		})
+		if hasTracingMulti && fn.Btf == kernel && fn.Ksym.mod == "" {
+			if fn.Ksym.duped || len(fn.Prms) > MAX_BPF_FUNC_ARGS {
+				VerboseLog("Skip unsupported tracing.multi target %s", fn.Name())
+				continue
+			}
+			// A union return would invalidate the entire multi link.
+			if _, ok := btf.UnderlyingType(fn.Func.Type.(*btf.FuncProto).Return).(*btf.Union); ok {
+				VerboseLog("Skip function %s with union return type", fn.Name())
+				continue
+			}
+			tracing[ip] = fn
+			continue
+		}
+		if !hasKprobeMulti {
+			continue
+		}
+		// A kprobe can still capture a selected register argument of a
+		// function whose remaining arguments are passed on the stack.
+		if len(fn.Prms) > probeSlots {
+			if idx := findMatchedArgIndex(fn); idx < 0 || idx >= probeSlots {
+				continue
+			}
+		}
+		probes[ip] = fn
 	}
 
-	return kmulti, nil
+	tracing, err = DetectTraceable(tracing)
+	if err != nil {
+		return nil, fmt.Errorf("failed to detect tracing.multi targets: %w", err)
+	}
+	if len(probes) != 0 {
+		available, err := loadAvailableFilterFunctions()
+		if err != nil {
+			return nil, fmt.Errorf("failed to load kprobe.multi available symbols: %w", err)
+		}
+		for ip, fn := range probes {
+			if _, ok := slices.BinarySearch(available, fn.Ksym.name); !ok {
+				DebugLog("Skip unavailable kprobe.multi symbol %s", fn.Ksym.name)
+				delete(probes, ip)
+			}
+		}
+	}
+
+	var result []kfuncInfoMulti
+	if len(tracing) != 0 {
+		result = append(result, kfuncInfoMulti{
+			multiMode: multiMode{tracing: true, argSlots: MAX_BPF_FUNC_ARGS},
+			fns:       tracing,
+		})
+	}
+	if len(probes) != 0 {
+		result = append(result, kfuncInfoMulti{
+			multiMode: multiMode{argSlots: probeSlots},
+			fns:       probes,
+		})
+	}
+	return result, nil
 }

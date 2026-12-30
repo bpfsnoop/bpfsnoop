@@ -116,7 +116,7 @@ func parseFlags(argv []string, handling flag.ErrorHandling) (*Flags, error) {
 	f.BoolVar(&mcpDaemon, "mcp-daemon", false, "run the privileged bpfsnoop MCP daemon")
 	f.BoolVar(&cliWorker, "cli-worker", false, "serve CLI requests over stdin/stdout")
 	f.StringSliceVarP(&flags.progs, "prog", "p", nil, "bpf prog info for bpfsnoop in format PROG[,PROG,..], PROG: PROGID[:<prog function name, or a match like -k's, e.g. '*' for all its functions, or '*:skb'>], PROGID: <prog ID> or 'i/id:<prog ID>' or 'p/pinned:<pinned file>' or 't/tag:<prog tag>' or 'n/name:<prog full name>' or 'pid:<pid>'; all bpf progs will be traced if '*' is specified")
-	f.StringSliceVarP(&flags.kfuncs, "kfunc", "k", nil, "filter kernel functions, '(i)' prefix means insn tracing, '(m)' prefix means kprobe.multi tracing (requires typed arg), '<kfunc>[:<arg>][:<type>]' format")
+	f.StringSliceVarP(&flags.kfuncs, "kfunc", "k", nil, "filter kernel functions, '(i)' for insn tracing, '(m)' for tracing.multi (up to 12 argument slots) or kprobe.multi fallback, '<kfunc>[:<arg>][:<type>]' format")
 	f.StringSliceVarP(&flags.ktps, "tracepoint", "t", nil, "filter kernel tracepoints")
 	f.BoolVar(&kfuncAllKmods, "kfunc-all-kmods", false, "filter functions in all kernel modules")
 	f.StringSliceVar(&kfuncKmods, "kfunc-kmods", nil, "filter functions in specified kernel modules")
@@ -442,14 +442,14 @@ func (f *Flags) checkKmultiArgAccess() error {
 	argType := kflags[0].argType
 	for _, kf := range kflags[1:] {
 		if kf.argName != argName || kf.argType != argType {
-			return fmt.Errorf("kprobe.multi targets must use one common typed argument, got %q (%s) and %q (%s)",
+			return fmt.Errorf("multi-mode targets must use one common typed argument, got %q (%s) and %q (%s)",
 				argName, argType, kf.argName, kf.argType)
 		}
 	}
 
 	for _, arg := range argFilter.args {
 		if slices.Contains(arg.vars, cc.RetvalName) {
-			return fmt.Errorf("kprobe.multi does not support %s in --filter-arg", cc.RetvalName)
+			return fmt.Errorf("multi mode does not support %s in --filter-arg", cc.RetvalName)
 		}
 		if len(arg.vars) != 1 || arg.vars[0] != argName {
 			return fmt.Errorf("kmulti --filter-arg '%s' must use only trace arg '%s'", arg.expr, argName)
@@ -457,7 +457,7 @@ func (f *Flags) checkKmultiArgAccess() error {
 	}
 	for _, arg := range argOutput.args {
 		if slices.Contains(arg.vars, cc.RetvalName) {
-			return fmt.Errorf("kprobe.multi does not support %s in --output-arg", cc.RetvalName)
+			return fmt.Errorf("multi mode does not support %s in --output-arg", cc.RetvalName)
 		}
 		if len(arg.vars) != 1 || arg.vars[0] != argName {
 			return fmt.Errorf("kmulti --output-arg '%s' must use only trace arg '%s'", arg.expr, argName)
@@ -465,10 +465,10 @@ func (f *Flags) checkKmultiArgAccess() error {
 	}
 
 	if pktFilter.retval {
-		return fmt.Errorf("kprobe.multi does not support '(r)' in --filter-pkt")
+		return fmt.Errorf("multi mode does not support '(r)' in --filter-pkt")
 	}
 	if outputPktRetval {
-		return fmt.Errorf("kprobe.multi does not support '(r)' in --output-pkt")
+		return fmt.Errorf("multi mode does not support '(r)' in --output-pkt")
 	}
 
 	return nil
@@ -499,7 +499,7 @@ func (f *Flags) checkMultiExitFilterConflict() error {
 		return nil
 	}
 
-	return fmt.Errorf("exit-only mode with kprobe.multi does not support %s; use -m entry or -m entry,exit",
+	return fmt.Errorf("exit-only multi tracing does not support %s; use -m entry or -m entry,exit",
 		strings.Join(used, ", "))
 }
 

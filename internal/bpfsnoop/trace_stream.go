@@ -214,7 +214,13 @@ func decodeTraceMultiValues(info *funcInfo, data []byte, withRetval bool) ([]Tra
 		return nil, nil, fmt.Errorf("multi event for %s is truncated: got %d bytes, need %d", info.name, len(data), need)
 	}
 	arguments := make([]TraceArgument, 0, count)
+	slot := 0
 	for i, param := range proto.Params[:count] {
+		if slot >= info.multiArgSlots {
+			break
+		}
+		start := slot
+		slot = info.nextMultiSlot(slot)
 		name := param.Name
 		if name == "" {
 			name = fmt.Sprintf("$arg%d", i)
@@ -222,7 +228,7 @@ func decodeTraceMultiValues(info *funcInfo, data []byte, withRetval bool) ([]Tra
 		arguments = append(arguments, TraceArgument{
 			Name:  name,
 			Type:  btfx.Repr(param.Type),
-			Value: decodeTraceRegister(param.Type, data[i*8:(i+1)*8]),
+			Value: decodeTraceRegister(param.Type, data[start*8:slot*8]),
 		})
 	}
 	if !withRetval {
