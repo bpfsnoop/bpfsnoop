@@ -26,40 +26,56 @@
 volatile const __u32 PID = -1;
 volatile const __u32 CPU_MASK = 0xFFFF;
 volatile const __u64 FUNC_IP = 0;
+volatile const bool TRACING_MULTI = false;
 
 __u32 ready SEC(".data.ready") = 0;
 
-static __always_inline __u32
-read_args_from_ctx(struct pt_regs *ctx, __u64 *args)
+static __always_inline void
+read_kprobe_args(struct pt_regs *ctx, __u64 *args)
 {
-#if defined(bpf_target_x86)
     args[0] = PT_REGS_PARM1(ctx);
     args[1] = PT_REGS_PARM2(ctx);
     args[2] = PT_REGS_PARM3(ctx);
     args[3] = PT_REGS_PARM4(ctx);
     args[4] = PT_REGS_PARM5(ctx);
     args[5] = PT_REGS_PARM6(ctx);
-    return 6;
-#elif defined(bpf_target_arm64)
-    args[0] = PT_REGS_PARM1(ctx);
-    args[1] = PT_REGS_PARM2(ctx);
-    args[2] = PT_REGS_PARM3(ctx);
-    args[3] = PT_REGS_PARM4(ctx);
-    args[4] = PT_REGS_PARM5(ctx);
-    args[5] = PT_REGS_PARM6(ctx);
+#if defined(bpf_target_arm64)
     args[6] = PT_REGS_PARM7(ctx);
     args[7] = PT_REGS_PARM8(ctx);
-    return 8;
-#else
-    /* Keep x86-like behavior as a conservative fallback. */
-    args[0] = PT_REGS_PARM1(ctx);
-    args[1] = PT_REGS_PARM2(ctx);
-    args[2] = PT_REGS_PARM3(ctx);
-    args[3] = PT_REGS_PARM4(ctx);
-    args[4] = PT_REGS_PARM5(ctx);
-    args[5] = PT_REGS_PARM6(ctx);
-    return 6;
 #endif
+}
+
+static __always_inline void
+read_tracing_args(void *ctx, __u64 *args)
+{
+    /* tracing_multi forbids direct context access. Targets in the same
+     * group can have different argument counts. Leave unused slots zero.
+     */
+#pragma unroll
+    for (__u32 i = 0; i < MAX_FN_ARGS; i++) {
+        if (bpf_get_func_arg(ctx, i, &args[i]))
+            break;
+    }
+}
+
+static __always_inline __u64
+read_multi_args_and_retval(struct pt_regs *ctx, __u64 *args, enum bpfsnoop_mode mode)
+{
+    __u64 retval = 0;
+    bool is_exit;
+
+    is_exit = mode == BPFSNOOP_MODE_EXIT || mode == BPFSNOOP_MODE_SESSION_EXIT;
+    if (TRACING_MULTI) {
+        read_tracing_args(ctx, args);
+        if (is_exit)
+            (void) bpf_get_func_ret(ctx, &retval);
+    } else {
+        read_kprobe_args(ctx, args);
+        if (is_exit)
+            retval = PT_REGS_RC(ctx);
+    }
+
+    return retval;
 }
 
 static __always_inline bool
@@ -73,8 +89,8 @@ emit_bpfsnoop_kmulti_event(struct pt_regs *ctx)
 {
     bool output_pkt = cfg->flags.output_pkt;
     bool output_arg = cfg->flags.output_arg;
-    __u64 retval = 0, session_id = 0;
     struct bpfsnoop_lbr_data *lbr;
+    __u64 retval, session_id = 0;
     __u64 args[MAX_FN_ARGS] = {};
     __u32 cpu, ring_cpu, pid;
     __u64 pid_tgid, func_ip;
@@ -111,14 +127,12 @@ emit_bpfsnoop_kmulti_event(struct pt_regs *ctx)
     if (!filter_comm(comm))
         return BPF_OK;
 
-    (void) read_args_from_ctx(ctx, args);
-    if (mode == BPFSNOOP_MODE_EXIT || mode == BPFSNOOP_MODE_SESSION_EXIT)
-        retval = PT_REGS_RC(ctx);
+    retval = read_multi_args_and_retval(ctx, args, mode);
 
     switch (mode) {
     case BPFSNOOP_MODE_SESSION_ENTRY:
         /*
-         * One kprobe.multi program can trace several symbols. Use the
+         * One multi program can trace several symbols. Use the
          * function IP as the hint because attach cookies may be absent.
          */
         session_id = bpfsnoop_session_id(gen_session_id(func_ip), cpu);

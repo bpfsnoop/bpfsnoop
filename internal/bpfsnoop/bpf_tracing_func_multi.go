@@ -203,9 +203,11 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 	progSpec := spec.Programs[tracingFuncName]
 	funcProto := fn.Func.Type.(*btf.FuncProto)
 	params := funcProto.Params
+	if isExit || pktFilter.expr == "" {
+		pktFilter.clear(progSpec)
+	}
 	if isExit {
 		clearFilterArgSubprog(progSpec)
-		pktFilter.clear(progSpec)
 		clearOutputArgSubprog(progSpec)
 		clearOutputPktSubprogs(progSpec)
 	} else {
