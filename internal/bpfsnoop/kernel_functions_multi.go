@@ -41,7 +41,7 @@ func (fn *KFunc) canAutoTraceMulti() bool {
 	if len(argFilter.args) != 0 || len(argOutput.args) != 0 || pktFilter.expr != "" || outputPkt {
 		return false
 	}
-	if fn.Btf != getKernelBTF() || fn.Ksym.mod != "" || skipMultiSymbol(fn.Name()) || !fn.supportsTracingMulti() {
+	if skipMultiSymbol(fn.Name()) || !fn.supportsTracingMulti() {
 		return false
 	}
 
@@ -77,64 +77,50 @@ func FindKernelFuncsMulti(kfuncs []string, ksyms *Kallsyms) ([]kfuncInfoMulti, e
 		return nil, err
 	}
 
-	// A tracing_multi link resolves all IDs against the program's BTF.
-	// The current loader targets vmlinux, so keep module functions on kprobes.
-	kernel := getKernelBTF()
-	tracing, probes := make(KFuncs), make(KFuncs)
 	for ip, fn := range fns {
 		if skipMultiSymbol(fn.Ksym.name) {
+			delete(fns, ip)
 			continue
 		}
-		if hasTracingMulti && fn.Btf == kernel && fn.Ksym.mod == "" {
+		if hasTracingMulti {
 			if !fn.supportsTracingMulti() {
 				VerboseLog("Skip unsupported tracing.multi target %s", fn.Name())
-				continue
+				delete(fns, ip)
 			}
-			tracing[ip] = fn
-			continue
-		}
-		if !hasKprobeMulti {
 			continue
 		}
 		// A kprobe can still capture a selected register argument of a
 		// function whose remaining arguments are passed on the stack.
 		if len(fn.Prms) > probeSlots {
 			if idx := findMatchedArgIndex(fn); idx < 0 || idx >= probeSlots {
-				continue
+				delete(fns, ip)
 			}
 		}
-		probes[ip] = fn
 	}
 
-	tracing, err = DetectTraceable(tracing)
-	if err != nil {
-		return nil, fmt.Errorf("failed to detect tracing.multi targets: %w", err)
-	}
-	if len(probes) != 0 {
+	if hasTracingMulti {
+		fns, err = DetectTraceable(fns)
+		if err != nil {
+			return nil, fmt.Errorf("failed to detect tracing.multi targets: %w", err)
+		}
+	} else if len(fns) != 0 {
 		available, err := loadAvailableFilterFunctions()
 		if err != nil {
 			return nil, fmt.Errorf("failed to load kprobe.multi available symbols: %w", err)
 		}
-		for ip, fn := range probes {
+		for ip, fn := range fns {
 			if _, ok := slices.BinarySearch(available, fn.Ksym.name); !ok {
 				DebugLog("Skip unavailable kprobe.multi symbol %s", fn.Ksym.name)
-				delete(probes, ip)
+				delete(fns, ip)
 			}
 		}
 	}
 
-	var result []kfuncInfoMulti
-	if len(tracing) != 0 {
-		result = append(result, kfuncInfoMulti{
-			multiMode: multiMode{tracing: true, argSlots: MAX_BPF_FUNC_ARGS},
-			fns:       tracing,
-		})
+	if len(fns) == 0 {
+		return nil, nil
 	}
-	if len(probes) != 0 {
-		result = append(result, kfuncInfoMulti{
-			multiMode: multiMode{argSlots: probeSlots},
-			fns:       probes,
-		})
-	}
-	return result, nil
+	return []kfuncInfoMulti{{
+		multiMode: multiMode{tracing: hasTracingMulti, argSlots: limit},
+		fns:       fns,
+	}}, nil
 }

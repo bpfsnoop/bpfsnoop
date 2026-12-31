@@ -41,6 +41,7 @@ func skipMultiSymbol(sym string) bool {
 
 type multiGroupKey struct {
 	multiMode
+	module                string
 	argIndex              int
 	both, stack, lbr, pkt bool
 }
@@ -104,6 +105,8 @@ func (groups multiGroups) add(mode multiMode, fn *KFunc) error {
 
 	var id btf.TypeID
 	if mode.tracing {
+		// All IDs on a link are resolved against the program's BTF.
+		key.module = fn.Ksym.mod
 		var err error
 		id, err = fn.Btf.TypeID(fn.Func)
 		if err != nil {
@@ -276,6 +279,9 @@ func (t *bpfTracing) traceKfuncMultiMode(reusedMaps map[string]*ebpf.Map, g *kfu
 			return fmt.Errorf("failed to enable tracing.multi: %w", err)
 		}
 		progSpec.Type = ebpf.Tracing
+		if g.module != "" {
+			progSpec.AttachTo = g.module + ":"
+		}
 		switch {
 		case sessionMode:
 			mode, progSpec.AttachType = "fsession.multi", ebpf.AttachTraceFSessionMulti

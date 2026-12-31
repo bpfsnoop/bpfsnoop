@@ -49,4 +49,4 @@ require (
 	golang.org/x/sys v0.43.0
 )
 
-replace github.com/cilium/ebpf => github.com/bpfsnoop/ebpf v0.22.0-next.0.20261230143325-b9e1fc21f2ee
+replace github.com/cilium/ebpf => github.com/bpfsnoop/ebpf v0.22.0-next.0.20261230164226-4579be01b30a
