@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"unsafe"
@@ -17,6 +18,7 @@ const (
 	featFsession      = "fsession"
 	featKprobeMulti   = "kprobe.multi"
 	featTracingMulti  = "tracing.multi"
+	featBpfTestmod    = "bpf_testmod"
 	featKprobeSession = "kprobe.session"
 	featNestedTracing = "nested-tracing"
 	featUnionArg      = "tracing-union-arg"
@@ -33,6 +35,7 @@ func haveAllFeatures(feats []string) bool {
 		featFsession:      &features.fsession,
 		featKprobeMulti:   &features.kprobeMulti,
 		featTracingMulti:  &features.tracingMulti,
+		featBpfTestmod:    &features.bpfTestmod,
 		featKprobeSession: &features.kprobeSession,
 		featNestedTracing: &features.nestedTracing,
 		featUnionArg:      &features.tracingUnionArg,
@@ -58,6 +61,7 @@ var features struct {
 	fsession            int8 // kernel 7.0
 	kprobeMulti         int8 // kernel 5.18
 	tracingMulti        int8 // kernel 7.2
+	bpfTestmod          int8
 	kprobeSession       int8 // kernel 6.10
 	nestedTracing       int8 // kernel 6.8
 	endbr               int8
@@ -99,6 +103,10 @@ func detectFeatures() error {
 		"ENDBR insn":        &features.endbr,
 		"tracing union arg": &features.tracingUnionArg,
 		"arena map":         &features.arena,
+	}
+
+	if _, err := os.Stat("/sys/kernel/btf/bpf_testmod"); err == nil {
+		features.bpfTestmod = 1
 	}
 
 	scanner := bufio.NewScanner(bytes.NewReader(output))

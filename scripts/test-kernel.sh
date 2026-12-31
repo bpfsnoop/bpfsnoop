@@ -20,7 +20,12 @@ for binary in bpfsnoop localtest xdpcrc; do
         exit 1
     fi
 done
-./bpfsnoop --detect-features
+features=$(./bpfsnoop --detect-features)
+echo "$features"
+if grep -q '^tracing\.multi:[[:space:]]*true$' <<< "$features"; then
+    modprobe bpf_testmod
+    test -r /sys/kernel/btf/bpf_testmod
+fi
 
 # Run both suites even when one fails.
 status=0

@@ -34,7 +34,7 @@ jobs:
       - name: Install VM and trigger dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes make qemu-system-x86 iproute2 iputils-ping curl python3
+          sudo apt-get install --yes make qemu-system-x86 kmod iproute2 iputils-ping curl python3
           CGO_ENABLED=0 go install github.com/go-vimto/vimto@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           sudo chmod 0666 /dev/kvm

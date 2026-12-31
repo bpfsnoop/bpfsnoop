@@ -101,6 +101,16 @@ trigger: ping -c 1 127.0.0.1
 
 ---
 
+# Mix vmlinux and module targets. Argument 11 requires tracing.multi.
+name: kfuncs::bpf_testmod:multi
+feature: tracing.multi,bpf_testmod
+tag: kfuncs,kmod,multi
+test: -k '(m)icmp_rcv' -k '(m)bpf_testmod_fentry_test*' --kfunc-kmods bpf_testmod -v
+match: )k=0x1a/26)
+trigger: cat /sys/kernel/bpf_testmod >/dev/null 2>&1
+
+---
+
 # A connection to a bound, non-listening port elicits a 20-byte TCP reset.
 name: kfuncs::ip_send_unicast_reply:multi
 feature: tracing.multi
