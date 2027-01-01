@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/bpfsnoop/gapstone"
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"golang.org/x/sys/unix"
@@ -82,15 +81,12 @@ func probeTailcallInfo(prog *ebpf.Program) (TailcallInfo, error) {
 		return info, nil
 	}
 
-	// Check whether there is `pushq %rax` insn in the trampoline. If so, the
-	// kernel has fixed the tailcall infinite loop issue caused by trampoline.
-
 	kaddrTramp, err := tailcallTrampolineAddr(jinsns, kaddr)
 	if err != nil {
 		return info, err
 	}
 
-	data, err := readKernel(uint64(kaddrTramp), 512)
+	data, err := readKernel(uint64(kaddrTramp), 64)
 	if err != nil {
 		return info, fmt.Errorf("failed to read kernel memory from %#x: %w", kaddrTramp, err)
 	}
@@ -98,51 +94,39 @@ func probeTailcallInfo(prog *ebpf.Program) (TailcallInfo, error) {
 		return info, fmt.Errorf("failed to read kernel memory from %#x: no data", kaddrTramp)
 	}
 
-	engine, err := gapstone.New(int(gapstone.CS_ARCH_X86), int(gapstone.CS_MODE_64))
-	if err != nil {
-		return info, fmt.Errorf("failed to create disassembler: %w", err)
-	}
-	defer engine.Close()
-
-	b, pc := data[:], uint64(kaddrTramp)
-	for len(b) != 0 {
-		insts, err := engine.Disasm(b, pc, 1)
-		if err != nil && len(b) <= 10 {
-			break
-		}
-		if err != nil {
-			return info, fmt.Errorf("failed to disasm trampoline at %#x (offset %#x, bytes % x): %w",
-				pc, pc-uint64(kaddrTramp), b[:min(len(b), 15)], err)
-		}
-
-		insn := insts[0]
-
-		insnSize := insn.Size
-		if insnSize == 1 && insn.Bytes[0] == 0x50 /* pushq %rax */ {
-			info.fixedTailcallInfiniteLoopCausedByTrampoline = true
-			break
-		}
-
-		if insnSize == 1 && insn.Bytes[0] == 0xc3 /* retq */ {
-			break
-		}
-		if insnSize == 5 && insn.Bytes[0] == 0xe9 /* jmp rel32 */ {
-			target, err := tailcallTrampolineAddr(insn.Bytes, uintptr(pc))
-			if err != nil {
-				return info, err
-			}
-			// Return mitigations replace retq with a jump to an out-of-line
-			// return thunk. Stop here instead of decoding the following data.
-			if uint64(target) < uint64(kaddrTramp) || uint64(target) >= uint64(kaddrTramp)+uint64(len(data)) {
-				break
-			}
-		}
-
-		pc += uint64(insnSize)
-		b = b[insnSize:]
-	}
-
+	info.fixedTailcallInfiniteLoopCausedByTrampoline = savesTailcallCounter(data)
 	return info, nil
+}
+
+// The x86 trampoline saves the incoming tail_call_cnt_ptr immediately after
+// allocating the frame. Later stores of RAX can hold unrelated values.
+func savesTailcallCounter(code []byte) bool {
+	// Skip optional ENDBR and call-depth accounting before the frame setup.
+	_, code, ok := bytes.Cut(code, []byte{0x55, 0x48, 0x89, 0xe5})
+	if !ok {
+		return false
+	}
+
+	switch {
+	case len(code) >= 4 && bytes.HasPrefix(code, []byte{0x48, 0x83, 0xec}): // sub rsp, imm8
+		code = code[4:]
+	case len(code) >= 7 && bytes.HasPrefix(code, []byte{0x48, 0x81, 0xec}): // sub rsp, imm32
+		code = code[7:]
+	default:
+		return false
+	}
+
+	// 2b5dcb31a19a used push rax. 9f9c30435ca9 switched to
+	// mov [rbp - tcc_off], rax with an 8- or 32-bit displacement.
+	switch {
+	case bytes.HasPrefix(code, []byte{0x50}):
+		return true
+	case len(code) >= 4 && bytes.HasPrefix(code, []byte{0x48, 0x89, 0x45}):
+		return int8(code[3]) < 0
+	case len(code) >= 7 && bytes.HasPrefix(code, []byte{0x48, 0x89, 0x85}):
+		return int32(binary.LittleEndian.Uint32(code[3:])) < 0
+	}
+	return false
 }
 
 func ProbeTailcallIssue(spec *ebpf.CollectionSpec) (retErr error) {
